@@ -20,7 +20,7 @@ public abstract class DarwinIntegrationTestBase(ApacheAgeFixture fixture, ITestO
 
 	protected readonly static CancellationToken _cancellationToken = TestContext.Current.CancellationToken;
 
-	protected static async Task<string> DownloadDarwinHtmlAsync()
+	internal static async Task<string> DownloadDarwinHtmlAsync()
 	{
 		var documentUrl = "https://www.gutenberg.org/files/2010/2010-h/2010-h.htm";
 
