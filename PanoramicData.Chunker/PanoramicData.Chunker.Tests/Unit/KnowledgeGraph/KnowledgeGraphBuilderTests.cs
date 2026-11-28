@@ -39,10 +39,7 @@ public class KnowledgeGraphBuilderTests(ITestOutputHelper output) : BaseTest(out
 	{
 		var result = await BuildAsync(new KnowledgeGraphBuilder(), []);
 
-		result.Success.Should().BeTrue();
-		result.Graph.Should().NotBeNull();
-		result.Graph.Entities.Should().BeEmpty();
-		result.Graph.Relationships.Should().BeEmpty();
+		AssertEmptyGraph(result);
 		result.Warnings.Should().ContainSingle();
 		_output.WriteLine($"Warnings: {string.Join(", ", result.Warnings)}");
 	}
@@ -52,10 +49,7 @@ public class KnowledgeGraphBuilderTests(ITestOutputHelper output) : BaseTest(out
 	{
 		var result = await BuildAsync(new KnowledgeGraphBuilder(), CreateChunks("Test content with keywords."));
 
-		result.Success.Should().BeTrue();
-		result.Graph.Should().NotBeNull();
-		result.Graph.Entities.Should().BeEmpty();
-		result.Graph.Relationships.Should().BeEmpty();
+		AssertEmptyGraph(result);
 	}
 
 	[Fact]
@@ -252,6 +246,14 @@ public class KnowledgeGraphBuilderTests(ITestOutputHelper output) : BaseTest(out
 
 	private static List<ChunkerBase> CreateChunks(params string[] contents)
 		=> [.. contents.Select(content => (ChunkerBase)new TestContentChunk { Id = Guid.NewGuid(), Content = content })];
+
+	private static void AssertEmptyGraph(KnowledgeGraphResult result)
+	{
+		result.Success.Should().BeTrue();
+		result.Graph.Should().NotBeNull();
+		result.Graph.Entities.Should().BeEmpty();
+		result.Graph.Relationships.Should().BeEmpty();
+	}
 
 	private static void AssertEntitiesExtracted(KnowledgeGraphResult result)
 	{
