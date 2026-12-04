@@ -127,8 +127,15 @@ public partial class PptxDocumentChunker
 		return WhitespaceRegex().Replace(sb.ToString(), " ").Trim();
 	}
 
+	// Runs and fields in order; a soft line break becomes a space so the words either side stay apart.
 	private static string GetRunsText(A.Paragraph paragraph)
-		=> string.Concat(paragraph.Elements<A.Run>().Select(run => run.Text?.Text).Where(text => !string.IsNullOrEmpty(text)));
+		=> string.Concat(paragraph.ChildElements.Select(element => element switch
+		{
+			A.Run run => run.Text?.Text,
+			A.Field field => field.Text?.Text,
+			A.Break => " ",
+			_ => null
+		}).Where(text => !string.IsNullOrEmpty(text)));
 
 	private static string? GetPlaceholderType(P.Shape shape)
 		=> shape.NonVisualShapeProperties?

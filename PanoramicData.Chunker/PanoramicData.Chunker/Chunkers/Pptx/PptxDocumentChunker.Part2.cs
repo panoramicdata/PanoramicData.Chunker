@@ -20,7 +20,8 @@ public partial class PptxDocumentChunker
 		}
 
 		var shapeTree = slide.CommonSlideData.ShapeTree;
-		var shapes = (shapeTree?.Elements<P.Shape>() ?? []).ToList();
+		// Descendants, not Elements: shapes inside a group shape carry text too.
+		var shapes = (shapeTree?.Descendants<P.Shape>() ?? []).ToList();
 		var titleShape = shapes.FirstOrDefault(s => IsTitlePlaceholder(GetPlaceholderType(s)));
 		var slideTitle = titleShape == null ? null : GetShapeText(titleShape);
 
