@@ -11,7 +11,7 @@ public partial class PdfDocumentChunker
 
 	private static ChunkMetadata CreateMetadata(string hierarchy, params string[] tags) => ChunkFactory.CreateMetadata("PDF", hierarchy, tags);
 
-	private PdfDocumentChunk CreateDocumentChunk(PdfDocument pdf)
+	private static PdfDocumentChunk CreateDocumentChunk(ChunkingContext context, PdfDocument pdf)
 	{
 		var info = pdf.Information;
 
@@ -26,7 +26,7 @@ public partial class PdfDocumentChunker
 			ModificationDate = TryParseDate(info?.ModifiedDate),
 			IsEncrypted = false,
 			ParentId = null,
-			SequenceNumber = _sequenceNumber++,
+			SequenceNumber = context.SequenceNumber++,
 			SpecificType = "pdf-document",
 			Metadata = CreateMetadata("pdf", "pdf", "document"),
 			QualityMetrics = new ChunkQualityMetrics
@@ -39,7 +39,7 @@ public partial class PdfDocumentChunker
 		};
 	}
 
-	private PdfPageChunk CreatePageChunk(Page page, Guid documentId)
+	private PdfPageChunk CreatePageChunk(ChunkingContext context, Page page, Guid documentId)
 	{
 		var pageText = PdfPageText.Build(page);
 
@@ -52,14 +52,14 @@ public partial class PdfDocumentChunker
 			ExtractedText = pageText,
 			WordCount = CountWords(pageText),
 			ParentId = documentId,
-			SequenceNumber = _sequenceNumber++,
+			SequenceNumber = context.SequenceNumber++,
 			SpecificType = "pdf-page",
 			Metadata = CreateMetadata($"pdf/page{page.Number}", "pdf-page"),
 			QualityMetrics = CalculateQualityMetrics(pageText)
 		};
 	}
 
-	private List<PdfParagraphChunk> ExtractParagraphsFromPage(Page page, Guid pageId)
+	private List<PdfParagraphChunk> ExtractParagraphsFromPage(ChunkingContext context, Page page, Guid pageId)
 	{
 		var text = PdfPageText.Build(page);
 		if (string.IsNullOrWhiteSpace(text))
@@ -73,10 +73,10 @@ public partial class PdfDocumentChunker
 		return [.. paragraphTexts
 			.Select((paragraphText, index) => (Text: paragraphText.Trim(), Index: index))
 			.Where(paragraph => !string.IsNullOrWhiteSpace(paragraph.Text))
-			.Select(paragraph => CreateParagraphChunk(page.Number, pageId, paragraph.Text, paragraph.Index))];
+			.Select(paragraph => CreateParagraphChunk(context, page.Number, pageId, paragraph.Text, paragraph.Index))];
 	}
 
-	private PdfParagraphChunk CreateParagraphChunk(int pageNumber, Guid pageId, string paragraphText, int index)
+	private PdfParagraphChunk CreateParagraphChunk(ChunkingContext context, int pageNumber, Guid pageId, string paragraphText, int index)
 	{
 		var isLikelyHeading = IsLikelyHeading(paragraphText);
 
@@ -89,7 +89,7 @@ public partial class PdfDocumentChunker
 			FontSize = null,
 			IsLikelyHeading = isLikelyHeading,
 			ParentId = pageId,
-			SequenceNumber = _sequenceNumber++,
+			SequenceNumber = context.SequenceNumber++,
 			SpecificType = "pdf-paragraph",
 			Metadata = CreateMetadata(
 				$"pdf/page{pageNumber}/para{index}",

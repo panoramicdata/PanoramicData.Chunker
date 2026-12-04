@@ -21,8 +21,6 @@ public partial class PdfDocumentChunker(ITokenCounter tokenCounter, ILogger<PdfD
 	private static readonly byte[] PdfSignature = [0x25, 0x50, 0x44, 0x46, 0x2D];
 
 	private readonly ITokenCounter _tokenCounter = tokenCounter ?? throw new ArgumentNullException(nameof(tokenCounter));
-	private readonly List<ChunkerBase> _chunks = [];
-	private int _sequenceNumber;
 
 	/// <inheritdoc/>
 	public DocType SupportedType => DocType.Pdf;
@@ -46,8 +44,7 @@ public partial class PdfDocumentChunker(ITokenCounter tokenCounter, ILogger<PdfD
 		ArgumentNullException.ThrowIfNull(options);
 
 		var startTime = DateTime.UtcNow;
-		_chunks.Clear();
-		_sequenceNumber = 0;
+		var context = new ChunkingContext();
 
 		try
 		{
@@ -61,12 +58,12 @@ public partial class PdfDocumentChunker(ITokenCounter tokenCounter, ILogger<PdfD
 			}
 
 			logger?.LogInformation("Processing PDF with {PageCount} pages", pdf.NumberOfPages);
-			ExtractDocument(pdf);
+			ExtractDocument(context, pdf);
 
-			HierarchyBuilder.BuildHierarchy(_chunks);
-			logger?.LogInformation("Extracted {ChunkCount} chunks from PDF ({PageCount} pages)", _chunks.Count, pdf.NumberOfPages);
+			HierarchyBuilder.BuildHierarchy(context.Chunks);
+			logger?.LogInformation("Extracted {ChunkCount} chunks from PDF ({PageCount} pages)", context.Chunks.Count, pdf.NumberOfPages);
 
-			return ChunkResultHelper.CreateSuccess(_chunks, startTime, options);
+			return ChunkResultHelper.CreateSuccess(context.Chunks, startTime, options);
 		}
 		catch (Exception ex)
 		{
@@ -89,18 +86,28 @@ public partial class PdfDocumentChunker(ITokenCounter tokenCounter, ILogger<PdfD
 		return memoryStream;
 	}
 
-	private void ExtractDocument(PdfDocument pdf)
+	private void ExtractDocument(ChunkingContext context, PdfDocument pdf)
 	{
-		var documentChunk = CreateDocumentChunk(pdf);
-		_chunks.Add(documentChunk);
+		var documentChunk = CreateDocumentChunk(context, pdf);
+		context.Chunks.Add(documentChunk);
 
 		for (var pageNumber = 1; pageNumber <= pdf.NumberOfPages; pageNumber++)
 		{
 			var page = pdf.GetPage(pageNumber);
 
-			var pageChunk = CreatePageChunk(page, documentChunk.Id);
-			_chunks.Add(pageChunk);
-			_chunks.AddRange(ExtractParagraphsFromPage(page, pageChunk.Id));
+			var pageChunk = CreatePageChunk(context, page, documentChunk.Id);
+			context.Chunks.Add(pageChunk);
+			context.Chunks.AddRange(ExtractParagraphsFromPage(context, page, pageChunk.Id));
 		}
+	}
+
+	/// <summary>
+	/// Per-run state for one <see cref="ChunkAsync"/> call, so one instance can chunk several documents at once.
+	/// </summary>
+	private sealed class ChunkingContext
+	{
+		public List<ChunkerBase> Chunks { get; } = [];
+
+		public int SequenceNumber { get; set; }
 	}
 }
