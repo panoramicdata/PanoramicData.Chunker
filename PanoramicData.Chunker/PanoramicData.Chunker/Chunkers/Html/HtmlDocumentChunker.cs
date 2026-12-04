@@ -24,7 +24,6 @@ public partial class HtmlDocumentChunker(ITokenCounter tokenCounter, ILogger<Htm
 	private static readonly string[] HtmlMarkers = ["<!doctype html", "<html", "<head>", "<body>", "<div", "<p>"];
 
 	private readonly ITokenCounter _tokenCounter = tokenCounter ?? throw new ArgumentNullException(nameof(tokenCounter));
-	private readonly HtmlParser _parser = new();
 
 	/// <inheritdoc/>
 	public DocumentType SupportedType => DocumentType.Html;
@@ -55,7 +54,8 @@ public partial class HtmlDocumentChunker(ITokenCounter tokenCounter, ILogger<Htm
 
 	private async Task ExtractHtmlAsync(ChunkingContext context, Stream documentStream, CancellationToken cancellationToken)
 	{
-		var document = await _parser.ParseDocumentAsync(documentStream, cancellationToken);
+		// A parser per run: AngleSharp does not document HtmlParser as safe to share between threads.
+		var document = await new HtmlParser().ParseDocumentAsync(documentStream, cancellationToken);
 		logger?.LogInformation("Parsed HTML document with {ElementCount} elements", document.All.Length);
 
 		ExtractChunks(context, document);
