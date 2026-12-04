@@ -11,7 +11,7 @@ namespace PanoramicData.Chunker.Chunkers.Pptx;
 
 public partial class PptxDocumentChunker
 {
-	private void ExtractSlideChunks(SlidePart slidePart, int slideNumber)
+	private void ExtractSlideChunks(ChunkingContext context, SlidePart slidePart, int slideNumber)
 	{
 		var slide = slidePart.Slide;
 		if (slide?.CommonSlideData == null)
@@ -24,38 +24,38 @@ public partial class PptxDocumentChunker
 		var titleShape = shapes.FirstOrDefault(s => IsTitlePlaceholder(GetPlaceholderType(s)));
 		var slideTitle = titleShape == null ? null : GetShapeText(titleShape);
 
-		var slideChunk = CreateSlideChunk(slidePart, slide, shapes.Count, slideTitle, slideNumber);
-		_chunks.Add(slideChunk);
+		var slideChunk = CreateSlideChunk(context, slidePart, slide, shapes.Count, slideTitle, slideNumber);
+		context.Chunks.Add(slideChunk);
 
 		if (titleShape != null && !string.IsNullOrWhiteSpace(slideTitle))
 		{
-			AddChunk(CreateTitleChunk(titleShape, slideNumber, slideChunk.Id, false));
+			AddChunk(context, CreateTitleChunk(context, titleShape, slideNumber, slideChunk.Id, false));
 		}
 
 		foreach (var shape in shapes)
 		{
-			ExtractShapeChunk(shape, slideNumber, slideChunk.Id);
+			ExtractShapeChunk(context, shape, slideNumber, slideChunk.Id);
 		}
 
-		ExtractSlideAttachments(slidePart, slide, slideNumber, slideChunk.Id);
+		ExtractSlideAttachments(context, slidePart, slide, slideNumber, slideChunk.Id);
 	}
 
-	private void ExtractSlideAttachments(SlidePart slidePart, Slide slide, int slideNumber, Guid slideId)
+	private void ExtractSlideAttachments(ChunkingContext context, SlidePart slidePart, Slide slide, int slideNumber, Guid slideId)
 	{
 		foreach (var table in slide.CommonSlideData?.ShapeTree?.Descendants<A.Table>() ?? [])
 		{
-			AddChunk(CreateTableChunk(table, slideNumber, slideId));
+			AddChunk(context, CreateTableChunk(context, table, slideNumber, slideId));
 		}
 
 		if (slidePart.NotesSlidePart != null)
 		{
-			AddChunk(ExtractNotesChunk(slidePart.NotesSlidePart, slideNumber, slideId));
+			AddChunk(context, ExtractNotesChunk(context, slidePart.NotesSlidePart, slideNumber, slideId));
 		}
 
-		ExtractImagesFromSlide(slide, slideNumber, slideId);
+		ExtractImagesFromSlide(context, slide, slideNumber, slideId);
 	}
 
-	private PptxSlideChunk CreateSlideChunk(SlidePart slidePart, Slide slide, int shapeCount, string? slideTitle, int slideNumber) => new()
+	private static PptxSlideChunk CreateSlideChunk(ChunkingContext context, SlidePart slidePart, Slide slide, int shapeCount, string? slideTitle, int slideNumber) => new()
 	{
 		SlideNumber = slideNumber,
 		Title = slideTitle,
@@ -65,12 +65,12 @@ public partial class PptxDocumentChunker
 		HasAnimations = slide.Timing != null,
 		HasTransitions = slide.Transition != null,
 		ParentId = null,
-		SequenceNumber = _sequenceNumber++,
+		SequenceNumber = context.SequenceNumber++,
 		SpecificType = "slide",
 		Metadata = CreateMetadata(slideNumber, $"slide{slideNumber}", "slide", $"slide{slideNumber}")
 	};
 
-	private void ExtractShapeChunk(P.Shape shape, int slideNumber, Guid slideId)
+	private void ExtractShapeChunk(ChunkingContext context, P.Shape shape, int slideNumber, Guid slideId)
 	{
 		var placeholderType = GetPlaceholderType(shape);
 
@@ -82,14 +82,14 @@ public partial class PptxDocumentChunker
 
 		if (placeholderType == "subTitle")
 		{
-			AddChunk(CreateTitleChunk(shape, slideNumber, slideId, true));
+			AddChunk(context, CreateTitleChunk(context, shape, slideNumber, slideId, true));
 			return;
 		}
 
 		var text = GetShapeText(shape);
 		if (!string.IsNullOrWhiteSpace(text))
 		{
-			AddChunk(CreateContentChunk(shape, text, slideNumber, slideId, placeholderType));
+			AddChunk(context, CreateContentChunk(context, shape, text, slideNumber, slideId, placeholderType));
 		}
 	}
 
