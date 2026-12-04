@@ -24,15 +24,20 @@ public partial class PptxDocumentChunker
 
 	private static string GetSmartArtText(SlidePart slidePart, P.GraphicFrame frame)
 	{
+		var points = FindDiagramData(slidePart, frame)?.DataModelRoot?.PointList?.Elements<Dgm.Point>() ?? [];
+		return string.Join(Environment.NewLine, points.Where(IsContentNode).Select(GetNodeText).Where(text => !string.IsNullOrWhiteSpace(text)));
+	}
+
+	private static DiagramDataPart? FindDiagramData(SlidePart slidePart, P.GraphicFrame frame)
+	{
 		var graphicData = frame.Descendants<A.GraphicData>().FirstOrDefault();
-		var dataPartId = graphicData?.Uri?.Value == DiagramUri ? graphicData.Descendants<Dgm.RelationshipIds>().FirstOrDefault()?.DataPart?.Value : null;
-		if (string.IsNullOrEmpty(dataPartId) || !slidePart.TryGetPartById(dataPartId, out var part) || part is not DiagramDataPart dataPart)
+		if (graphicData?.Uri?.Value != DiagramUri)
 		{
-			return string.Empty;
+			return null;
 		}
 
-		var points = dataPart.DataModelRoot?.PointList?.Elements<Dgm.Point>() ?? [];
-		return string.Join(Environment.NewLine, points.Where(IsContentNode).Select(GetNodeText).Where(text => !string.IsNullOrWhiteSpace(text)));
+		var dataPartId = graphicData.Descendants<Dgm.RelationshipIds>().FirstOrDefault()?.DataPart?.Value;
+		return dataPartId is not null && slidePart.TryGetPartById(dataPartId, out var part) ? part as DiagramDataPart : null;
 	}
 
 	// Content nodes have no type, or "node"; connectors and the document and presentation points hold no reader-facing text.
