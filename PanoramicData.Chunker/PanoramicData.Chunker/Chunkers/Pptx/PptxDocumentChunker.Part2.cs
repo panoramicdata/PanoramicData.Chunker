@@ -48,6 +48,8 @@ public partial class PptxDocumentChunker
 			AddChunk(context, CreateTableChunk(context, table, slideNumber, slideId));
 		}
 
+		ExtractSmartArtChunks(context, slidePart, slide, slideNumber, slideId);
+
 		if (slidePart.NotesSlidePart != null)
 		{
 			AddChunk(context, ExtractNotesChunk(context, slidePart.NotesSlidePart, slideNumber, slideId));

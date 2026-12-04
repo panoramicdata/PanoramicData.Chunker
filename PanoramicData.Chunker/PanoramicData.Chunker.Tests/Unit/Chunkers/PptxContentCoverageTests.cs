@@ -56,16 +56,41 @@ public class PptxContentCoverageTests
 		_ = text.Should().Contain("Mention the cormorant figures");
 	}
 
-	private static async Task<string> TextOfSlideAsync(string shapes, string? notes = null)
+	[Fact]
+	public async Task ChunkAsync_ShouldExtractNodeText_WhenTheSlideHasSmartArt()
 	{
-		await using var stream = new MemoryStream(Deck(shapes, notes));
+		var frame = "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"6\" name=\"Diagram\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"100\" cy=\"100\"/></p:xfrm>" +
+			"<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/diagram\">" +
+			$"<dgm:relIds xmlns:dgm=\"{DiagramNamespace}\" r:dm=\"{DiagramDataId}\" r:lo=\"\" r:qs=\"\" r:cs=\"\"/></a:graphicData></a:graphic></p:graphicFrame>";
+		var data = $"<dgm:dataModel xmlns:dgm=\"{DiagramNamespace}\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><dgm:ptLst>" +
+			"<dgm:pt modelId=\"0\" type=\"doc\"><dgm:t><a:bodyPr/><a:p><a:r><a:t>Document point</a:t></a:r></a:p></dgm:t></dgm:pt>" +
+			$"<dgm:pt modelId=\"1\">{DiagramText("Plan the kittiwake survey")}</dgm:pt>" +
+			"<dgm:pt modelId=\"2\" type=\"parTrans\" cxnId=\"9\"><dgm:t><a:bodyPr/><a:p><a:r><a:t>Connector point</a:t></a:r></a:p></dgm:t></dgm:pt>" +
+			$"<dgm:pt modelId=\"3\">{DiagramText("Count the nests")}</dgm:pt>" +
+			"</dgm:ptLst><dgm:cxnLst/></dgm:dataModel>";
+
+		var text = await TextOfSlideAsync(frame, diagramData: data);
+
+		_ = text.Should().Contain("Plan the kittiwake survey").And.Contain("Count the nests").And.NotContain("Document point").And.NotContain("Connector point");
+		_ = text.IndexOf("Plan the kittiwake survey", StringComparison.Ordinal).Should().BeLessThan(text.IndexOf("Count the nests", StringComparison.Ordinal));
+	}
+
+	private const string DiagramNamespace = "http://schemas.openxmlformats.org/drawingml/2006/diagram";
+
+	private const string DiagramDataId = "rIdDiagramData1";
+
+	private static string DiagramText(string text) => $"<dgm:prSet/><dgm:spPr/><dgm:t><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>{text}</a:t></a:r></a:p></dgm:t>";
+
+	private static async Task<string> TextOfSlideAsync(string shapes, string? notes = null, string? diagramData = null)
+	{
+		await using var stream = new MemoryStream(Deck(shapes, notes, diagramData));
 		var result = await new PptxDocumentChunker(new CharacterBasedTokenCounter()).ChunkAsync(
 			stream, new ChunkingOptions { ValidateChunks = false, IncludeQualityMetrics = false, ExtractImages = false }, TestContext.Current.CancellationToken);
 		ChunkAssert.Succeeded(result);
 		return MarkedDocuments.TextOf(result);
 	}
 
-	private static byte[] Deck(string shapes, string? notes)
+	private static byte[] Deck(string shapes, string? notes, string? diagramData)
 	{
 		using var stream = new MemoryStream();
 		using (var document = PresentationDocument.Create(stream, PresentationDocumentType.Presentation))
@@ -73,6 +98,12 @@ public class PptxContentCoverageTests
 			var presentationPart = document.AddPresentationPart();
 			presentationPart.Presentation = new Presentation(new SlideIdList());
 			var slidePart = presentationPart.AddNewPart<SlidePart>();
+			if (diagramData is not null)
+			{
+				var dataPart = slidePart.AddNewPart<DiagramDataPart>(DiagramDataId);
+				dataPart.DataModelRoot = new DocumentFormat.OpenXml.Drawing.Diagrams.DataModelRoot(diagramData);
+			}
+
 			slidePart.Slide = new Slide($"<p:sld {Namespaces}><p:cSld><p:spTree>{GroupProperties}{shapes}</p:spTree></p:cSld></p:sld>");
 			if (notes is not null)
 			{

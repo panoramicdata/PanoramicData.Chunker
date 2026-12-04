@@ -197,6 +197,7 @@ After Phase 16 completion (~Q3 2025):
 ### Latest Changes (December 2026)
 - **Thread safety** - All eight chunkers keep per-run state in a `ChunkingContext` created for each `ChunkAsync` call, so one instance (including the shared ones behind the static `DocumentChunker`) can chunk several documents at once. Before, concurrent calls failed or returned another document's text. Covered by `ConcurrentChunkingTests` for every format.
 - **PPTX coverage** - Text inside group shapes is extracted, and a soft line break keeps the words either side apart (`PptxContentCoverageTests`).
+- **PPTX SmartArt** - Node text is read from each diagram's data part, in order, as one `PptxContentChunk` per diagram with `SourceType` "smartart"; connector, document and presentation points are left out.
 
 ### Earlier Changes (January 2025)
 - **Phase 11 Complete** ✅ - Knowledge Graph Foundation infrastructure ready (121 tests passing)
