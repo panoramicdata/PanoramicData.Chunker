@@ -194,7 +194,11 @@ After Phase 16 completion (~Q3 2025):
 
 ## Recent Updates
 
-### Latest Changes (January 2025)
+### Latest Changes (December 2026)
+- **Thread safety** - All eight chunkers keep per-run state in a `ChunkingContext` created for each `ChunkAsync` call, so one instance (including the shared ones behind the static `DocumentChunker`) can chunk several documents at once. Before, concurrent calls failed or returned another document's text. Covered by `ConcurrentChunkingTests` for every format.
+- **PPTX coverage** - Text inside group shapes is extracted, and a soft line break keeps the words either side apart (`PptxContentCoverageTests`).
+
+### Earlier Changes (January 2025)
 - **Phase 11 Complete** ✅ - Knowledge Graph Foundation infrastructure ready (121 tests passing)
 - **Phase 11.5 (Ollama LLM Extraction) Complete** ✅ - Experimental LLM-based NER validated
 - **phi3 Model Selected** - 4x faster than llama3 (12s vs 47s per chunk) with 90% accuracy
