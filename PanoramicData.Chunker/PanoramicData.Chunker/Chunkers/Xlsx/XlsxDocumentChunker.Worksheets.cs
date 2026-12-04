@@ -17,7 +17,7 @@ public partial class XlsxDocumentChunker
 		CreatedAt = DateTimeOffset.UtcNow
 	};
 
-	private void ExtractWorksheetChunks(WorksheetPart worksheetPart, Sheet sheet, int sheetIndex)
+	private void ExtractWorksheetChunks(ChunkingContext context, WorksheetPart worksheetPart, Sheet sheet, int sheetIndex)
 	{
 		var rows = worksheetPart.Worksheet?.GetFirstChild<SheetData>()?.Elements<Row>().ToList();
 		if (rows is not { Count: > 0 })
@@ -26,22 +26,22 @@ public partial class XlsxDocumentChunker
 		}
 
 		var sheetName = sheet.Name?.Value ?? $"Sheet{sheetIndex + 1}";
-		var worksheetChunk = CreateWorksheetChunk(rows, sheet, sheetName, sheetIndex);
-		_chunks.Add(worksheetChunk);
+		var worksheetChunk = CreateWorksheetChunk(context, rows, sheet, sheetName, sheetIndex);
+		context.Chunks.Add(worksheetChunk);
 
-		if (ShouldTreatAsTable(rows))
+		if (ShouldTreatAsTable(context, rows))
 		{
-			ExtractTableChunks(rows, sheetName, worksheetChunk.Id);
+			ExtractTableChunks(context, rows, sheetName, worksheetChunk.Id);
 		}
 		else
 		{
-			ExtractRowChunks(rows, sheetName, worksheetChunk.Id);
+			ExtractRowChunks(context, rows, sheetName, worksheetChunk.Id);
 		}
 
-		ExtractFormulaChunks(rows, sheetName, worksheetChunk.Id);
+		ExtractFormulaChunks(context, rows, sheetName, worksheetChunk.Id);
 	}
 
-	private XlsxWorksheetChunk CreateWorksheetChunk(List<Row> rows, Sheet sheet, string sheetName, int sheetIndex)
+	private static XlsxWorksheetChunk CreateWorksheetChunk(ChunkingContext context, List<Row> rows, Sheet sheet, string sheetName, int sheetIndex)
 	{
 		var firstRowIndex = rows.First().RowIndex?.Value ?? 1;
 		var lastRowIndex = rows.Last().RowIndex?.Value ?? (uint)rows.Count;
@@ -56,7 +56,7 @@ public partial class XlsxDocumentChunker
 			IsHidden = sheet.State?.Value == SheetStateValues.Hidden,
 			UsedRange = $"A{firstRowIndex}:{GetLastColumnReference(rows)}{lastRowIndex}",
 			ParentId = null,
-			SequenceNumber = _sequenceNumber++,
+			SequenceNumber = context.SequenceNumber++,
 			SpecificType = "worksheet",
 			Metadata = CreateMetadata(sheetName, sheetName, "worksheet", sheetName),
 			QualityMetrics = new ChunkQualityMetrics
@@ -69,7 +69,7 @@ public partial class XlsxDocumentChunker
 		};
 	}
 
-	private bool ShouldTreatAsTable(List<Row> rows)
+	private static bool ShouldTreatAsTable(ChunkingContext context, List<Row> rows)
 	{
 		if (rows.Count < 2)
 		{
@@ -84,13 +84,13 @@ public partial class XlsxDocumentChunker
 
 		// Mostly text values in the first row suggests headers
 		var textCount = firstRowCells
-			.Select(GetCellValue)
+			.Select(cell => GetCellValue(context, cell))
 			.Count(value => !string.IsNullOrWhiteSpace(value) && !double.TryParse(value, out _));
 
 		return textCount >= firstRowCells.Count * 0.6;
 	}
 
-	private void ExtractTableChunks(List<Row> rows, string sheetName, Guid worksheetId)
+	private void ExtractTableChunks(ChunkingContext context, List<Row> rows, string sheetName, Guid worksheetId)
 	{
 		if (rows.Count < 2)
 		{
@@ -98,8 +98,8 @@ public partial class XlsxDocumentChunker
 		}
 
 		var headerRow = rows[0];
-		var headers = ReadRowValues(headerRow);
-		var tableData = rows.Skip(1).Select(row => PadRow(ReadRowValues(row), headers.Count)).ToList();
+		var headers = ReadRowValues(context, headerRow);
+		var tableData = rows.Skip(1).Select(row => PadRow(ReadRowValues(context, row), headers.Count)).ToList();
 		var serializedTable = MarkdownTableSerializer.Serialize(headers, tableData);
 
 		var firstCellRef = headerRow.Elements<Cell>().FirstOrDefault()?.CellReference?.Value ?? "A1";
@@ -112,7 +112,7 @@ public partial class XlsxDocumentChunker
 			Range = $"{firstCellRef}:{lastCellRef}",
 			IsFormattedTable = false,
 			ParentId = worksheetId,
-			SequenceNumber = _sequenceNumber++,
+			SequenceNumber = context.SequenceNumber++,
 			SpecificType = "table",
 			SerializedTable = serializedTable,
 			SerializationFormat = TableSerializationFormat.Markdown,
@@ -122,11 +122,11 @@ public partial class XlsxDocumentChunker
 
 		tableChunk.QualityMetrics = CalculateQualityMetrics(TableChunkSupport.GetAllText(headers, tableData));
 
-		_chunks.Add(tableChunk);
+		context.Chunks.Add(tableChunk);
 	}
 
-	private List<string> ReadRowValues(Row row)
-		=> [.. row.Elements<Cell>().Select(cell => GetCellValue(cell) ?? string.Empty)];
+	private static List<string> ReadRowValues(ChunkingContext context, Row row)
+		=> [.. row.Elements<Cell>().Select(cell => GetCellValue(context, cell) ?? string.Empty)];
 
 	private static List<string> PadRow(List<string> rowData, int columnCount)
 	{

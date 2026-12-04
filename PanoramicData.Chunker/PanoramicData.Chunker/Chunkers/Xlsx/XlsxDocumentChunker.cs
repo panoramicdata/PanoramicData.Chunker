@@ -21,11 +21,6 @@ namespace PanoramicData.Chunker.Chunkers.Xlsx;
 public partial class XlsxDocumentChunker(ITokenCounter tokenCounter, ILogger<XlsxDocumentChunker>? logger = null) : IDocumentChunker
 {
 	private readonly ITokenCounter _tokenCounter = tokenCounter ?? throw new ArgumentNullException(nameof(tokenCounter));
-	private readonly List<ChunkerBase> _chunks = [];
-	private int _sequenceNumber;
-	private SpreadsheetDocument? _document;
-	private WorkbookPart? _workbookPart;
-	private SharedStringTablePart? _sharedStringTable;
 
 	/// <inheritdoc/>
 	public DocType SupportedType => DocType.Xlsx;
@@ -39,48 +34,65 @@ public partial class XlsxDocumentChunker(ITokenCounter tokenCounter, ILogger<Xls
 		Stream documentStream,
 		ChunkingOptions options,
 		CancellationToken cancellationToken)
-		=> ChunkRunner.RunAsync("XLSX", documentStream, options, _chunks, logger, () => ExtractXlsxAsync(documentStream, cancellationToken));
+	{
+		var context = new ChunkingContext();
+		return ChunkRunner.RunAsync("XLSX", documentStream, options, context.Chunks, logger, () => ExtractXlsxAsync(context, documentStream, cancellationToken));
+	}
 
 	private static bool CanOpenWorkbook(Stream documentStream)
 		=> OpenXmlStreamSupport.Opens(documentStream, stream => SpreadsheetDocument.Open(stream, false), doc => doc.WorkbookPart != null);
 
-	private async Task ExtractXlsxAsync(Stream documentStream, CancellationToken cancellationToken)
+	private async Task ExtractXlsxAsync(ChunkingContext context, Stream documentStream, CancellationToken cancellationToken)
 	{
-		_sequenceNumber = 0;
-
 		try
 		{
 			var memoryStream = await OpenXmlStreamSupport.CopyToSeekableAsync(documentStream, cancellationToken);
 
-			var sheets = OpenWorkbook(memoryStream);
+			var sheets = OpenWorkbook(context, memoryStream);
 			logger?.LogInformation("Opened XLSX document with {SheetCount} worksheets", sheets.Count);
 
-			ExtractSheets(sheets);
+			ExtractSheets(context, sheets);
 		}
 		finally
 		{
-			_document?.Dispose();
+			context.Document?.Dispose();
 		}
 	}
 
-	private List<Sheet> OpenWorkbook(MemoryStream memoryStream)
+	private static List<Sheet> OpenWorkbook(ChunkingContext context, MemoryStream memoryStream)
 	{
-		_document = SpreadsheetDocument.Open(memoryStream, false);
-		_workbookPart = _document.WorkbookPart;
-		_sharedStringTable = _workbookPart?.SharedStringTablePart;
+		context.Document = SpreadsheetDocument.Open(memoryStream, false);
+		context.WorkbookPart = context.Document.WorkbookPart;
+		context.SharedStringTable = context.WorkbookPart?.SharedStringTablePart;
 
-		return _workbookPart?.Workbook == null
+		return context.WorkbookPart?.Workbook == null
 			? throw new InvalidOperationException("Invalid XLSX document: missing workbook part")
-			: _workbookPart.Workbook.Sheets?.Elements<Sheet>().ToList() ?? [];
+			: context.WorkbookPart.Workbook.Sheets?.Elements<Sheet>().ToList() ?? [];
 	}
 
-	private void ExtractSheets(List<Sheet> sheets)
+	private void ExtractSheets(ChunkingContext context, List<Sheet> sheets)
 	{
 		var sheetIndex = 0;
 		foreach (var sheet in sheets.Where(s => s.Id?.Value != null))
 		{
-			var worksheetPart = (WorksheetPart)_workbookPart!.GetPartById(sheet.Id!.Value!);
-			ExtractWorksheetChunks(worksheetPart, sheet, sheetIndex++);
+			var worksheetPart = (WorksheetPart)context.WorkbookPart!.GetPartById(sheet.Id!.Value!);
+			ExtractWorksheetChunks(context, worksheetPart, sheet, sheetIndex++);
 		}
+	}
+
+	/// <summary>
+	/// Per-run state for one <see cref="ChunkAsync"/> call, so one instance can chunk several documents at once.
+	/// </summary>
+	private sealed class ChunkingContext
+	{
+		public List<ChunkerBase> Chunks { get; } = [];
+
+		public int SequenceNumber { get; set; }
+
+		public SpreadsheetDocument? Document { get; set; }
+
+		public WorkbookPart? WorkbookPart { get; set; }
+
+		public SharedStringTablePart? SharedStringTable { get; set; }
 	}
 }
