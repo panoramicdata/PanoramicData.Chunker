@@ -8,7 +8,7 @@ namespace PanoramicData.Chunker.Chunkers.Pptx;
 
 public partial class PptxDocumentChunker
 {
-	private PptxTitleChunk? CreateTitleChunk(P.Shape shape, int slideNumber, Guid slideId, bool isSubtitle)
+	private PptxTitleChunk? CreateTitleChunk(ChunkingContext context, P.Shape shape, int slideNumber, Guid slideId, bool isSubtitle)
 	{
 		var text = GetShapeText(shape);
 		if (string.IsNullOrWhiteSpace(text))
@@ -26,7 +26,7 @@ public partial class PptxDocumentChunker
 			PlaceholderType = GetPlaceholderType(shape),
 			HasFormatting = HasFormatting(shape),
 			ParentId = slideId,
-			SequenceNumber = _sequenceNumber++,
+			SequenceNumber = context.SequenceNumber++,
 			SpecificType = kind,
 			Metadata = CreateMetadata(slideNumber, $"slide{slideNumber}/{kind}", kind, $"slide{slideNumber}"),
 			Annotations = ExtractAnnotations(shape),
@@ -34,7 +34,7 @@ public partial class PptxDocumentChunker
 		};
 	}
 
-	private PptxContentChunk CreateContentChunk(P.Shape shape, string text, int slideNumber, Guid slideId, string? placeholderType) => new()
+	private PptxContentChunk CreateContentChunk(ChunkingContext context, P.Shape shape, string text, int slideNumber, Guid slideId, string? placeholderType) => new()
 	{
 		Content = text,
 		SlideNumber = slideNumber,
@@ -43,14 +43,14 @@ public partial class PptxDocumentChunker
 		HasFormatting = HasFormatting(shape),
 		ShapeName = shape.NonVisualShapeProperties?.NonVisualDrawingProperties?.Name?.Value,
 		ParentId = slideId,
-		SequenceNumber = _sequenceNumber++,
+		SequenceNumber = context.SequenceNumber++,
 		SpecificType = "content",
 		Metadata = CreateMetadata(slideNumber, $"slide{slideNumber}/content", "content", $"slide{slideNumber}"),
 		Annotations = ExtractAnnotations(shape),
 		QualityMetrics = CalculateQualityMetrics(text)
 	};
 
-	private PptxNotesChunk? ExtractNotesChunk(NotesSlidePart notesSlidePart, int slideNumber, Guid slideId)
+	private PptxNotesChunk? ExtractNotesChunk(ChunkingContext context, NotesSlidePart notesSlidePart, int slideNumber, Guid slideId)
 	{
 		var commonSlideData = notesSlidePart.NotesSlide?.CommonSlideData;
 		if (commonSlideData == null)
@@ -59,7 +59,7 @@ public partial class PptxDocumentChunker
 		}
 
 		var notesContent = string.Join(Environment.NewLine, GetNotesTexts(commonSlideData)).Trim();
-		return string.IsNullOrWhiteSpace(notesContent) ? null : CreateNotesChunk(notesContent, slideNumber, slideId);
+		return string.IsNullOrWhiteSpace(notesContent) ? null : CreateNotesChunk(context, notesContent, slideNumber, slideId);
 	}
 
 	// The slide image placeholder carries no text
@@ -68,28 +68,28 @@ public partial class PptxDocumentChunker
 			.Where(shape => GetPlaceholderType(shape) != "sldImg")
 			.Select(GetShapeText)
 			.Where(text => !string.IsNullOrWhiteSpace(text));
-	private void ExtractImagesFromSlide(Slide slide, int slideNumber, Guid slideId)
+	private static void ExtractImagesFromSlide(ChunkingContext context, Slide slide, int slideNumber, Guid slideId)
 	{
 		var pictures = slide.Descendants<P.Picture>()
 			.Where(picture => picture.Descendants<A.Blip>().FirstOrDefault()?.Embed?.Value != null);
 
 		foreach (var _ in pictures)
 		{
-			_chunks.Add(CreateImageChunk("image", slideNumber, slideId, null));
+			context.Chunks.Add(CreateImageChunk(context, "image", slideNumber, slideId, null));
 		}
 
 		foreach (var _ in slide.Descendants<P.GraphicFrame>().Where(IsChartFrame))
 		{
-			var chunk = CreateImageChunk("chart", slideNumber, slideId, "chart");
+			var chunk = CreateImageChunk(context, "chart", slideNumber, slideId, "chart");
 			chunk.IsChart = true;
-			_chunks.Add(chunk);
+			context.Chunks.Add(chunk);
 		}
 	}
 
 	private static bool IsChartFrame(P.GraphicFrame frame)
 		=> frame.Descendants<A.GraphicData>().FirstOrDefault()?.Uri?.Value?.Contains("chart") == true;
 
-	private PptxImageChunk CreateImageChunk(string visualType, int slideNumber, Guid slideId, string? chartType)
+	private static PptxImageChunk CreateImageChunk(ChunkingContext context, string visualType, int slideNumber, Guid slideId, string? chartType)
 	{
 		var metadata = CreateMetadata(slideNumber, $"slide{slideNumber}/{visualType}", visualType, $"slide{slideNumber}");
 		metadata.HasImage = true;
@@ -102,7 +102,7 @@ public partial class PptxDocumentChunker
 			ChartType = chartType,
 			Position = null,
 			ParentId = slideId,
-			SequenceNumber = _sequenceNumber++,
+			SequenceNumber = context.SequenceNumber++,
 			SpecificType = visualType,
 			MimeType = "image/unknown",
 			BinaryReference = Guid.NewGuid().ToString(),
@@ -127,8 +127,15 @@ public partial class PptxDocumentChunker
 		return WhitespaceRegex().Replace(sb.ToString(), " ").Trim();
 	}
 
+	// Runs and fields in order; a soft line break becomes a space so the words either side stay apart.
 	private static string GetRunsText(A.Paragraph paragraph)
-		=> string.Concat(paragraph.Elements<A.Run>().Select(run => run.Text?.Text).Where(text => !string.IsNullOrEmpty(text)));
+		=> string.Concat(paragraph.ChildElements.Select(element => element switch
+		{
+			A.Run run => run.Text?.Text,
+			A.Field field => field.Text?.Text,
+			A.Break => " ",
+			_ => null
+		}).Where(text => !string.IsNullOrEmpty(text)));
 
 	private static string? GetPlaceholderType(P.Shape shape)
 		=> shape.NonVisualShapeProperties?

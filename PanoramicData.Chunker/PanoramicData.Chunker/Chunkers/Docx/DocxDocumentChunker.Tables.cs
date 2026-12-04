@@ -6,7 +6,7 @@ namespace PanoramicData.Chunker.Chunkers.Docx;
 
 public partial class DocxDocumentChunker
 {
-	private DocxTableChunk? ProcessTable(Table table, Guid? parentId)
+	private DocxTableChunk? ProcessTable(ChunkingContext context, Table table, Guid? parentId)
 	{
 		var rows = table.Elements<TableRow>().ToList();
 		if (rows.Count == 0)
@@ -24,10 +24,11 @@ public partial class DocxDocumentChunker
 
 		return headers.Count == 0 && tableData.Count == 0
 			? null
-			: CreateTableChunk(table, parentId, hasHeaderRow, headers, tableData);
+			: CreateTableChunk(context, table, parentId, hasHeaderRow, headers, tableData);
 	}
 
 	private DocxTableChunk CreateTableChunk(
+		ChunkingContext context,
 		Table table,
 		Guid? parentId,
 		bool hasHeaderRow,
@@ -47,7 +48,7 @@ public partial class DocxDocumentChunker
 			HasBandedColumns = false,
 			Position = "inline",
 			ParentId = parentId,
-			SequenceNumber = _sequenceNumber++,
+			SequenceNumber = context.SequenceNumber++,
 			SpecificType = "table",
 			SerializedTable = serializedTable,
 			SerializationFormat = TableSerializationFormat.Markdown,

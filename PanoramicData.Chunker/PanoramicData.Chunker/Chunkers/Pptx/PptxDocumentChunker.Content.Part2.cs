@@ -46,13 +46,13 @@ public partial class PptxDocumentChunker
 	[GeneratedRegex(@"\s+")]
 	private static partial Regex WhitespaceRegex();
 
-	private PptxNotesChunk CreateNotesChunk(string notesContent, int slideNumber, Guid slideId) => new()
+	private PptxNotesChunk CreateNotesChunk(ChunkingContext context, string notesContent, int slideNumber, Guid slideId) => new()
 	{
 		Content = notesContent,
 		SlideNumber = slideNumber,
 		NotesLength = notesContent.Length,
 		ParentId = slideId,
-		SequenceNumber = _sequenceNumber++,
+		SequenceNumber = context.SequenceNumber++,
 		SpecificType = "notes",
 		Metadata = CreateMetadata(slideNumber, $"slide{slideNumber}/notes", "notes", "speakerNotes", $"slide{slideNumber}"),
 		QualityMetrics = CalculateQualityMetrics(notesContent)

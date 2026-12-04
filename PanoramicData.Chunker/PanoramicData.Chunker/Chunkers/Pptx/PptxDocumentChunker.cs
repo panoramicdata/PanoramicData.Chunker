@@ -21,10 +21,6 @@ namespace PanoramicData.Chunker.Chunkers.Pptx;
 public partial class PptxDocumentChunker(ITokenCounter tokenCounter, ILogger<PptxDocumentChunker>? logger = null) : IDocumentChunker
 {
 	private readonly ITokenCounter _tokenCounter = tokenCounter ?? throw new ArgumentNullException(nameof(tokenCounter));
-	private readonly List<ChunkerBase> _chunks = [];
-	private int _sequenceNumber;
-	private PresentationDocument? _document;
-	private PresentationPart? _presentationPart;
 
 	/// <inheritdoc/>
 	public DocType SupportedType => DocType.Pptx;
@@ -38,43 +34,44 @@ public partial class PptxDocumentChunker(ITokenCounter tokenCounter, ILogger<Ppt
 		Stream documentStream,
 		ChunkingOptions options,
 		CancellationToken cancellationToken)
-		=> ChunkRunner.RunAsync("PPTX", documentStream, options, _chunks, logger, () => ExtractPptxAsync(documentStream, cancellationToken));
+	{
+		var context = new ChunkingContext();
+		return ChunkRunner.RunAsync("PPTX", documentStream, options, context.Chunks, logger, () => ExtractPptxAsync(context, documentStream, cancellationToken));
+	}
 
 	private static bool CanOpenPresentation(Stream documentStream)
 		=> OpenXmlStreamSupport.Opens(documentStream, stream => PresentationDocument.Open(stream, false), doc => doc.PresentationPart != null);
 
-	private async Task ExtractPptxAsync(Stream documentStream, CancellationToken cancellationToken)
+	private async Task ExtractPptxAsync(ChunkingContext context, Stream documentStream, CancellationToken cancellationToken)
 	{
-		_sequenceNumber = 0;
-
 		try
 		{
 			var memoryStream = await OpenXmlStreamSupport.CopyToSeekableAsync(documentStream, cancellationToken);
 
-			var slideIds = OpenSlideIds(memoryStream);
+			var slideIds = OpenSlideIds(context, memoryStream);
 			logger?.LogInformation("Opened PPTX document with {SlideCount} slides", slideIds.Count);
 
 			var slideNumber = 1;
 			foreach (var slideId in slideIds)
 			{
-				var slidePart = (SlidePart)_presentationPart!.GetPartById(slideId.RelationshipId!);
-				ExtractSlideChunks(slidePart, slideNumber++);
+				var slidePart = (SlidePart)context.PresentationPart!.GetPartById(slideId.RelationshipId!);
+				ExtractSlideChunks(context, slidePart, slideNumber++);
 			}
 		}
 		finally
 		{
-			_document?.Dispose();
+			context.Document?.Dispose();
 		}
 	}
 
-	private List<SlideId> OpenSlideIds(MemoryStream memoryStream)
+	private static List<SlideId> OpenSlideIds(ChunkingContext context, MemoryStream memoryStream)
 	{
-		_document = PresentationDocument.Open(memoryStream, false);
-		_presentationPart = _document.PresentationPart;
+		context.Document = PresentationDocument.Open(memoryStream, false);
+		context.PresentationPart = context.Document.PresentationPart;
 
-		return _presentationPart?.Presentation == null
+		return context.PresentationPart?.Presentation == null
 			? throw new InvalidOperationException("Invalid PPTX document: missing presentation part")
-			: _presentationPart.Presentation.SlideIdList?.ChildElements.OfType<SlideId>().ToList() ?? [];
+			: context.PresentationPart.Presentation.SlideIdList?.ChildElements.OfType<SlideId>().ToList() ?? [];
 	}
 
 	private static ChunkMetadata CreateMetadata(int slideNumber, string hierarchy, params string[] tags) => new()
@@ -87,11 +84,25 @@ public partial class PptxDocumentChunker(ITokenCounter tokenCounter, ILogger<Ppt
 		CreatedAt = DateTimeOffset.UtcNow
 	};
 
-	private void AddChunk(ChunkerBase? chunk)
+	private static void AddChunk(ChunkingContext context, ChunkerBase? chunk)
 	{
 		if (chunk != null)
 		{
-			_chunks.Add(chunk);
+			context.Chunks.Add(chunk);
 		}
+	}
+
+	/// <summary>
+	/// Per-run state for one <see cref="ChunkAsync"/> call, so one instance can chunk several documents at once.
+	/// </summary>
+	private sealed class ChunkingContext
+	{
+		public List<ChunkerBase> Chunks { get; } = [];
+
+		public int SequenceNumber { get; set; }
+
+		public PresentationDocument? Document { get; set; }
+
+		public PresentationPart? PresentationPart { get; set; }
 	}
 }

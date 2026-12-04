@@ -21,10 +21,6 @@ namespace PanoramicData.Chunker.Chunkers.Docx;
 public partial class DocxDocumentChunker(ITokenCounter tokenCounter, ILogger<DocxDocumentChunker>? logger = null) : IDocumentChunker
 {
 	private readonly ITokenCounter _tokenCounter = tokenCounter ?? throw new ArgumentNullException(nameof(tokenCounter));
-	private readonly List<ChunkerBase> _chunks = [];
-	private int _sequenceNumber;
-	private WordprocessingDocument? _document;
-	private MainDocumentPart? _mainPart;
 
 	/// <inheritdoc/>
 	public DocType SupportedType => DocType.Docx;
@@ -38,42 +34,43 @@ public partial class DocxDocumentChunker(ITokenCounter tokenCounter, ILogger<Doc
 		Stream documentStream,
 		ChunkingOptions options,
 		CancellationToken cancellationToken)
-		=> ChunkRunner.RunAsync("DOCX", documentStream, options, _chunks, logger, () => ExtractDocxAsync(documentStream, cancellationToken));
+	{
+		var context = new ChunkingContext();
+		return ChunkRunner.RunAsync("DOCX", documentStream, options, context.Chunks, logger, () => ExtractDocxAsync(context, documentStream, cancellationToken));
+	}
 
 	private static bool CanOpenDocument(Stream documentStream)
 		=> OpenXmlStreamSupport.Opens(documentStream, stream => WordprocessingDocument.Open(stream, false), doc => doc.MainDocumentPart != null);
 
-	private async Task ExtractDocxAsync(Stream documentStream, CancellationToken cancellationToken)
+	private async Task ExtractDocxAsync(ChunkingContext context, Stream documentStream, CancellationToken cancellationToken)
 	{
-		_sequenceNumber = 0;
-
 		try
 		{
 			var memoryStream = await OpenXmlStreamSupport.CopyToSeekableAsync(documentStream, cancellationToken);
 
-			var body = OpenBody(memoryStream);
+			var body = OpenBody(context, memoryStream);
 			logger?.LogInformation("Opened DOCX document with {ElementCount} body elements", body.ChildElements.Count);
 
-			ExtractChunks(body);
+			ExtractChunks(context, body);
 		}
 		finally
 		{
-			_document?.Dispose();
+			context.Document?.Dispose();
 		}
 	}
 
-	private Body OpenBody(MemoryStream memoryStream)
+	private static Body OpenBody(ChunkingContext context, MemoryStream memoryStream)
 	{
-		_document = WordprocessingDocument.Open(memoryStream, false);
-		_mainPart = _document.MainDocumentPart;
+		context.Document = WordprocessingDocument.Open(memoryStream, false);
+		context.MainPart = context.Document.MainDocumentPart;
 
-		return _mainPart?.Document?.Body
+		return context.MainPart?.Document?.Body
 			?? throw new InvalidOperationException("Invalid DOCX document: missing body");
 	}
 
 	private static ChunkMetadata CreateMetadata(string hierarchy, params string[] tags) => ChunkFactory.CreateMetadata("DOCX", hierarchy, tags);
 
-	private void ExtractChunks(Body body)
+	private void ExtractChunks(ChunkingContext context, Body body)
 	{
 		Guid? currentSectionId = null;
 		var currentDepth = 0;
@@ -82,8 +79,8 @@ public partial class DocxDocumentChunker(ITokenCounter tokenCounter, ILogger<Doc
 		{
 			ChunkerBase? chunk = element switch
 			{
-				Paragraph paragraph => ProcessParagraph(paragraph, currentSectionId, currentDepth),
-				Table table => ProcessTable(table, currentSectionId),
+				Paragraph paragraph => ProcessParagraph(context, paragraph, currentSectionId, currentDepth),
+				Table table => ProcessTable(context, table, currentSectionId),
 				_ => null
 			};
 
@@ -92,7 +89,7 @@ public partial class DocxDocumentChunker(ITokenCounter tokenCounter, ILogger<Doc
 				continue;
 			}
 
-			_chunks.Add(chunk);
+			context.Chunks.Add(chunk);
 
 			if (chunk is DocxSectionChunk section)
 			{
@@ -102,7 +99,7 @@ public partial class DocxDocumentChunker(ITokenCounter tokenCounter, ILogger<Doc
 		}
 	}
 
-	private ChunkerBase? ProcessParagraph(Paragraph paragraph, Guid? parentId, int parentDepth)
+	private ChunkerBase? ProcessParagraph(ChunkingContext context, Paragraph paragraph, Guid? parentId, int parentDepth)
 	{
 		var text = GetParagraphText(paragraph);
 		if (string.IsNullOrWhiteSpace(text))
@@ -115,21 +112,22 @@ public partial class DocxDocumentChunker(ITokenCounter tokenCounter, ILogger<Doc
 		var headingLevel = GetHeadingLevel(styleName);
 		if (headingLevel.HasValue)
 		{
-			return CreateSectionChunk(paragraph, text, styleName, headingLevel.Value, parentId, parentDepth);
+			return CreateSectionChunk(context, paragraph, text, styleName, headingLevel.Value, parentId, parentDepth);
 		}
 
-		var numberingInfo = GetNumberingInfo(paragraph);
+		var numberingInfo = GetNumberingInfo(context, paragraph);
 		if (numberingInfo != null)
 		{
-			return CreateListItemChunk(paragraph, text, styleName, numberingInfo, parentId);
+			return CreateListItemChunk(context, paragraph, text, styleName, numberingInfo, parentId);
 		}
 
 		return IsCodeParagraph(paragraph, styleName)
-			? CreateCodeBlockChunk(paragraph, text, styleName, parentId)
-			: CreateParagraphChunk(paragraph, text, styleName, parentId);
+			? CreateCodeBlockChunk(context, paragraph, text, styleName, parentId)
+			: CreateParagraphChunk(context, paragraph, text, styleName, parentId);
 	}
 
 	private DocxSectionChunk CreateSectionChunk(
+		ChunkingContext context,
 		Paragraph paragraph,
 		string text,
 		string? styleName,
@@ -137,7 +135,7 @@ public partial class DocxDocumentChunker(ITokenCounter tokenCounter, ILogger<Doc
 		Guid? parentId,
 		int parentDepth)
 	{
-		var numberingInfo = GetNumberingInfo(paragraph);
+		var numberingInfo = GetNumberingInfo(context, paragraph);
 
 		return new DocxSectionChunk
 		{
@@ -146,15 +144,15 @@ public partial class DocxDocumentChunker(ITokenCounter tokenCounter, ILogger<Doc
 			StyleName = styleName,
 			HasNumbering = numberingInfo != null,
 			NumberingText = numberingInfo?.NumberingText,
-			ParentId = AdjustParentForHeading(parentId, headingLevel, parentDepth),
-			SequenceNumber = _sequenceNumber++,
+			ParentId = AdjustParentForHeading(context, parentId, headingLevel, parentDepth),
+			SequenceNumber = context.SequenceNumber++,
 			SpecificType = $"Heading{headingLevel}",
 			Metadata = CreateMetadata($"h{headingLevel}", $"heading{headingLevel}", "section"),
 			QualityMetrics = CalculateQualityMetrics(text)
 		};
 	}
 
-	private DocxParagraphChunk CreateParagraphChunk(Paragraph paragraph, string text, string? styleName, Guid? parentId) => new()
+	private DocxParagraphChunk CreateParagraphChunk(ChunkingContext context, Paragraph paragraph, string text, string? styleName, Guid? parentId) => new()
 	{
 		Content = text,
 		StyleName = styleName,
@@ -162,7 +160,7 @@ public partial class DocxDocumentChunker(ITokenCounter tokenCounter, ILogger<Doc
 		IndentationLevel = GetIndentationLevel(paragraph),
 		HasFormatting = HasFormatting(paragraph),
 		ParentId = parentId,
-		SequenceNumber = _sequenceNumber++,
+		SequenceNumber = context.SequenceNumber++,
 		SpecificType = "paragraph",
 		Metadata = CreateMetadata("paragraph", "paragraph"),
 		Annotations = ExtractAnnotations(paragraph),
@@ -170,6 +168,7 @@ public partial class DocxDocumentChunker(ITokenCounter tokenCounter, ILogger<Doc
 	};
 
 	private DocxListItemChunk CreateListItemChunk(
+		ChunkingContext context,
 		Paragraph paragraph,
 		string text,
 		string? styleName,
@@ -183,14 +182,14 @@ public partial class DocxDocumentChunker(ITokenCounter tokenCounter, ILogger<Doc
 			NumberingText = numberingInfo.NumberingText,
 			NumberingFormat = numberingInfo.Format,
 			ParentId = parentId,
-			SequenceNumber = _sequenceNumber++,
+			SequenceNumber = context.SequenceNumber++,
 			SpecificType = "listItem",
 			Metadata = CreateMetadata("listItem", "list", numberingInfo.IsNumbered ? "numbered" : "bullet"),
 			Annotations = ExtractAnnotations(paragraph),
 			QualityMetrics = CalculateQualityMetrics(text)
 		};
 
-	private DocxCodeBlockChunk CreateCodeBlockChunk(Paragraph paragraph, string text, string? styleName, Guid? parentId) => new()
+	private DocxCodeBlockChunk CreateCodeBlockChunk(ChunkingContext context, Paragraph paragraph, string text, string? styleName, Guid? parentId) => new()
 	{
 		Content = text,
 		StyleName = styleName,
@@ -198,13 +197,13 @@ public partial class DocxDocumentChunker(ITokenCounter tokenCounter, ILogger<Doc
 		Language = null,
 		HasSyntaxHighlighting = false,
 		ParentId = parentId,
-		SequenceNumber = _sequenceNumber++,
+		SequenceNumber = context.SequenceNumber++,
 		SpecificType = "codeBlock",
 		Metadata = CreateMetadata("code", "code", "preformatted"),
 		QualityMetrics = CalculateQualityMetrics(text)
 	};
 
-	private Guid? AdjustParentForHeading(Guid? currentParentId, int headingLevel, int currentDepth)
+	private static Guid? AdjustParentForHeading(ChunkingContext context, Guid? currentParentId, int headingLevel, int currentDepth)
 	{
 		if (headingLevel > currentDepth)
 		{
@@ -214,8 +213,22 @@ public partial class DocxDocumentChunker(ITokenCounter tokenCounter, ILogger<Doc
 		// A top-level heading has no parent; otherwise use the nearest higher-level heading
 		return headingLevel == 1
 			? null
-			: _chunks.OfType<DocxSectionChunk>().LastOrDefault(s => s.HeadingLevel < headingLevel)?.Id;
+			: context.Chunks.OfType<DocxSectionChunk>().LastOrDefault(s => s.HeadingLevel < headingLevel)?.Id;
 	}
 
 	private ChunkQualityMetrics CalculateQualityMetrics(string text) => ChunkFactory.CreateQualityMetrics(_tokenCounter, text, ChunkFactory.CountSpaceSeparatedWords(text));
+
+	/// <summary>
+	/// Per-run state for one <see cref="ChunkAsync"/> call, so one instance can chunk several documents at once.
+	/// </summary>
+	private sealed class ChunkingContext
+	{
+		public List<ChunkerBase> Chunks { get; } = [];
+
+		public int SequenceNumber { get; set; }
+
+		public WordprocessingDocument? Document { get; set; }
+
+		public MainDocumentPart? MainPart { get; set; }
+	}
 }

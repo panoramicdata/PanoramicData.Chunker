@@ -16,19 +16,19 @@ public partial class XlsxDocumentChunker
 		(CellValues.Number, XlsxCellType.Number)
 	];
 
-	private void ExtractRowChunks(List<Row> rows, string sheetName, Guid worksheetId)
+	private void ExtractRowChunks(ChunkingContext context, List<Row> rows, string sheetName, Guid worksheetId)
 	{
 		foreach (var row in rows)
 		{
-			var rowChunk = CreateRowChunk(row, sheetName, worksheetId);
+			var rowChunk = CreateRowChunk(context, row, sheetName, worksheetId);
 			if (rowChunk != null)
 			{
-				_chunks.Add(rowChunk);
+				context.Chunks.Add(rowChunk);
 			}
 		}
 	}
 
-	private XlsxRowChunk? CreateRowChunk(Row row, string sheetName, Guid worksheetId)
+	private XlsxRowChunk? CreateRowChunk(ChunkingContext context, Row row, string sheetName, Guid worksheetId)
 	{
 		var rowNumber = GetRowNumber(row);
 		if (rowNumber == 0)
@@ -36,15 +36,15 @@ public partial class XlsxDocumentChunker
 			return null;
 		}
 
-		var (cells, rowText) = ReadCells(row);
+		var (cells, rowText) = ReadCells(context, row);
 		return cells.Count == 0 || rowText.Length == 0
 			? null
-			: BuildRowChunk(row, rowNumber, cells, rowText.ToString().Trim(), sheetName, worksheetId);
+			: BuildRowChunk(context, row, rowNumber, cells, rowText.ToString().Trim(), sheetName, worksheetId);
 	}
 
 	private static int GetRowNumber(Row row) => (int)(row.RowIndex?.Value ?? 0);
 
-	private XlsxRowChunk BuildRowChunk(Row row, int rowNumber, List<XlsxCellData> cells, string content, string sheetName, Guid worksheetId)
+	private XlsxRowChunk BuildRowChunk(ChunkingContext context, Row row, int rowNumber, List<XlsxCellData> cells, string content, string sheetName, Guid worksheetId)
 	{
 		return new XlsxRowChunk
 		{
@@ -56,21 +56,21 @@ public partial class XlsxDocumentChunker
 			IsHidden = row.Hidden?.Value ?? false,
 			Height = row.Height?.Value,
 			ParentId = worksheetId,
-			SequenceNumber = _sequenceNumber++,
+			SequenceNumber = context.SequenceNumber++,
 			SpecificType = "row",
 			Metadata = CreateMetadata(sheetName, $"{sheetName}/row{rowNumber}", "row", sheetName),
 			QualityMetrics = CalculateQualityMetrics(content)
 		};
 	}
 
-	private (List<XlsxCellData> Cells, StringBuilder Text) ReadCells(Row row)
+	private static (List<XlsxCellData> Cells, StringBuilder Text) ReadCells(ChunkingContext context, Row row)
 	{
 		var cells = new List<XlsxCellData>();
 		var rowText = new StringBuilder();
 
 		foreach (var cell in row.Elements<Cell>())
 		{
-			var value = GetCellValue(cell);
+			var value = GetCellValue(context, cell);
 			cells.Add(CreateCellData(cell, value));
 
 			if (!string.IsNullOrWhiteSpace(value))
@@ -96,7 +96,7 @@ public partial class XlsxDocumentChunker
 		};
 	}
 
-	private void ExtractFormulaChunks(List<Row> rows, string sheetName, Guid worksheetId)
+	private void ExtractFormulaChunks(ChunkingContext context, List<Row> rows, string sheetName, Guid worksheetId)
 	{
 		var formulaCells = rows
 			.SelectMany(row => row.Elements<Cell>())
@@ -104,11 +104,11 @@ public partial class XlsxDocumentChunker
 
 		foreach (var cell in formulaCells)
 		{
-			_chunks.Add(CreateFormulaChunk(cell, sheetName, worksheetId));
+			context.Chunks.Add(CreateFormulaChunk(context, cell, sheetName, worksheetId));
 		}
 	}
 
-	private XlsxFormulaChunk CreateFormulaChunk(Cell cell, string sheetName, Guid worksheetId)
+	private XlsxFormulaChunk CreateFormulaChunk(ChunkingContext context, Cell cell, string sheetName, Guid worksheetId)
 	{
 		var cellRef = cell.CellReference?.Value ?? string.Empty;
 		var formulaText = cell.CellFormula!.Text;
@@ -120,12 +120,12 @@ public partial class XlsxDocumentChunker
 			CellReference = cellRef,
 			SheetName = sheetName,
 			Formula = formulaText,
-			CalculatedValue = GetCellValue(cell),
+			CalculatedValue = GetCellValue(context, cell),
 			FormulaType = formulaType,
 			ReferencedCells = ExtractReferencedCells(formulaText),
 			IsArrayFormula = false,
 			ParentId = worksheetId,
-			SequenceNumber = _sequenceNumber++,
+			SequenceNumber = context.SequenceNumber++,
 			SpecificType = "formula",
 			Metadata = CreateMetadata(sheetName, $"{sheetName}/formula/{cellRef}", "formula", formulaType ?? "unknown", sheetName),
 			QualityMetrics = CalculateQualityMetrics(formulaText)

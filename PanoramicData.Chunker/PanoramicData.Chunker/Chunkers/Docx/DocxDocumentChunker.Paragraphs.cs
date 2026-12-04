@@ -34,7 +34,7 @@ public partial class DocxDocumentChunker
 		};
 	}
 
-	private NumberingInfo? GetNumberingInfo(Paragraph paragraph)
+	private static NumberingInfo? GetNumberingInfo(ChunkingContext context, Paragraph paragraph)
 	{
 		var numbering = GetNumberingProperties(paragraph);
 		if (numbering == null)
@@ -48,7 +48,7 @@ public partial class DocxDocumentChunker
 			IsNumbered = true,
 			Level = GetNumberingLevel(numbering),
 			NumberingText = null,
-			Format = _mainPart?.NumberingDefinitionsPart == null ? "unknown" : "decimal"
+			Format = context.MainPart?.NumberingDefinitionsPart == null ? "unknown" : "decimal"
 		};
 	}
 

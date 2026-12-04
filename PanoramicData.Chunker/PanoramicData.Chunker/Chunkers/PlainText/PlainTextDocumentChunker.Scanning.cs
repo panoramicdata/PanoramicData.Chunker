@@ -4,7 +4,10 @@ namespace PanoramicData.Chunker.Chunkers.PlainText;
 
 public partial class PlainTextDocumentChunker
 {
-	private sealed class ScanState
+	/// <summary>
+	/// Per-run state for one <see cref="ChunkAsync"/> call, so one instance can chunk several documents at once.
+	/// </summary>
+	private sealed class ChunkingContext
 	{
 		public List<ChunkerBase> Chunks { get; } = [];
 
@@ -16,111 +19,111 @@ public partial class PlainTextDocumentChunker
 
 		public ChunkerBase? PreviousChunk { get; set; }
 
+		public int SequenceNumber { get; set; }
+
 		public Guid? CurrentParentId => Headers.Count > 0 ? Headers.Peek().Id : null;
 	}
 
-	private List<ChunkerBase> ProcessLines(string[] lines)
+	private List<ChunkerBase> ProcessLines(ChunkingContext context, string[] lines)
 	{
-		var state = new ScanState();
-
-		while (state.Index < lines.Length)
+		while (context.Index < lines.Length)
 		{
-			var line = lines[state.Index];
+			var line = lines[context.Index];
 
 			if (string.IsNullOrWhiteSpace(line))
 			{
-				state.PreviousLine = line;
-				state.Index++;
+				context.PreviousLine = line;
+				context.Index++;
 				continue;
 			}
 
-			if (TryAddHeading(lines, line, state) || TryAddListItem(line, state) || TryAddCodeBlock(lines, line, state))
+			if (TryAddHeading(lines, line, context) || TryAddListItem(line, context) || TryAddCodeBlock(lines, line, context))
 			{
 				continue;
 			}
 
-			TryAddParagraph(lines, state);
+			TryAddParagraph(lines, context);
 		}
 
-		return state.Chunks;
+		return context.Chunks;
 	}
 
-	private bool TryAddHeading(string[] lines, string line, ScanState state)
+	private bool TryAddHeading(string[] lines, string line, ChunkingContext context)
 	{
-		var index = state.Index;
-		var heading = DetectHeading(lines, ref index, state.PreviousLine, state.PreviousChunk);
-		state.Index = index;
+		var index = context.Index;
+		var heading = DetectHeading(lines, ref index, context.PreviousLine, context.PreviousChunk);
+		context.Index = index;
 		if (heading == null)
 		{
 			return false;
 		}
 
-		while (state.Headers.Count > 0 && state.Headers.Peek().Level >= heading.HeadingLevel)
+		while (context.Headers.Count > 0 && context.Headers.Peek().Level >= heading.HeadingLevel)
 		{
-			_ = state.Headers.Pop();
+			_ = context.Headers.Pop();
 		}
 
-		heading.ParentId = state.CurrentParentId;
-		heading.Depth = state.Headers.Count;
-		heading.SequenceNumber = _sequenceNumber++;
+		heading.ParentId = context.CurrentParentId;
+		heading.Depth = context.Headers.Count;
+		heading.SequenceNumber = context.SequenceNumber++;
 
-		state.Headers.Push((heading.HeadingLevel, heading.Id));
-		state.Chunks.Add(heading);
-		state.PreviousLine = line;
-		state.PreviousChunk = heading;
+		context.Headers.Push((heading.HeadingLevel, heading.Id));
+		context.Chunks.Add(heading);
+		context.PreviousLine = line;
+		context.PreviousChunk = heading;
 		return true;
 	}
 
-	private bool TryAddListItem(string line, ScanState state)
+	private bool TryAddListItem(string line, ChunkingContext context)
 	{
-		var listItem = DetectListItem(line, state.PreviousLine, state.PreviousChunk);
+		var listItem = DetectListItem(line, context.PreviousLine, context.PreviousChunk);
 		if (listItem == null)
 		{
 			return false;
 		}
 
-		AddContent(listItem, listItem.Content, state);
-		state.PreviousLine = line;
-		state.Index++;
+		AddContent(listItem, listItem.Content, context);
+		context.PreviousLine = line;
+		context.Index++;
 		return true;
 	}
 
-	private bool TryAddCodeBlock(string[] lines, string line, ScanState state)
+	private bool TryAddCodeBlock(string[] lines, string line, ChunkingContext context)
 	{
-		var index = state.Index;
+		var index = context.Index;
 		var codeBlock = DetectCodeBlock(lines, ref index);
-		state.Index = index;
+		context.Index = index;
 		if (codeBlock == null)
 		{
 			return false;
 		}
 
-		AddContent(codeBlock, codeBlock.Content, state);
-		state.PreviousLine = line;
+		AddContent(codeBlock, codeBlock.Content, context);
+		context.PreviousLine = line;
 		return true;
 	}
 
-	private void TryAddParagraph(string[] lines, ScanState state)
+	private void TryAddParagraph(string[] lines, ChunkingContext context)
 	{
-		var index = state.Index;
+		var index = context.Index;
 		var paragraph = DetectParagraph(lines, ref index);
-		state.Index = index;
+		context.Index = index;
 		if (paragraph == null)
 		{
 			return;
 		}
 
-		AddContent(paragraph, paragraph.Content, state);
-		state.PreviousLine = index > 0 ? lines[index - 1] : null;
+		AddContent(paragraph, paragraph.Content, context);
+		context.PreviousLine = index > 0 ? lines[index - 1] : null;
 	}
 
-	private void AddContent(ContentChunk chunk, string text, ScanState state)
+	private void AddContent(ContentChunk chunk, string text, ChunkingContext context)
 	{
-		chunk.ParentId = state.CurrentParentId;
-		chunk.Depth = state.Headers.Count + 1;
-		chunk.SequenceNumber = _sequenceNumber++;
+		chunk.ParentId = context.CurrentParentId;
+		chunk.Depth = context.Headers.Count + 1;
+		chunk.SequenceNumber = context.SequenceNumber++;
 		PopulateQualityMetrics(chunk, text);
-		state.Chunks.Add(chunk);
-		state.PreviousChunk = chunk;
+		context.Chunks.Add(chunk);
+		context.PreviousChunk = chunk;
 	}
 }

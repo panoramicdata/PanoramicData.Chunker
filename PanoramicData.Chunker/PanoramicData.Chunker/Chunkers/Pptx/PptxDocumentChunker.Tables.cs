@@ -6,7 +6,7 @@ namespace PanoramicData.Chunker.Chunkers.Pptx;
 
 public partial class PptxDocumentChunker
 {
-	private PptxTableChunk? CreateTableChunk(A.Table table, int slideNumber, Guid slideId)
+	private PptxTableChunk? CreateTableChunk(ChunkingContext context, A.Table table, int slideNumber, Guid slideId)
 	{
 		var rows = table.Elements<A.TableRow>().ToList();
 		if (rows.Count == 0)
@@ -24,10 +24,10 @@ public partial class PptxDocumentChunker
 
 		return headers.Count == 0 && tableData.Count == 0
 			? null
-			: BuildTableChunk(slideNumber, slideId, headers, tableData);
+			: BuildTableChunk(context, slideNumber, slideId, headers, tableData);
 	}
 
-	private PptxTableChunk BuildTableChunk(int slideNumber, Guid slideId, List<string> headers, List<List<string>> tableData)
+	private PptxTableChunk BuildTableChunk(ChunkingContext context, int slideNumber, Guid slideId, List<string> headers, List<List<string>> tableData)
 	{
 		var serializedTable = MarkdownTableSerializer.Serialize(headers, tableData);
 
@@ -37,7 +37,7 @@ public partial class PptxDocumentChunker
 			SlideNumber = slideNumber,
 			HasFirstRowHeader = true,
 			ParentId = slideId,
-			SequenceNumber = _sequenceNumber++,
+			SequenceNumber = context.SequenceNumber++,
 			SpecificType = "table",
 			SerializedTable = serializedTable,
 			SerializationFormat = TableSerializationFormat.Markdown,

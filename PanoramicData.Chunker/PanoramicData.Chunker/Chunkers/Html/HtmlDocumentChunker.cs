@@ -24,10 +24,6 @@ public partial class HtmlDocumentChunker(ITokenCounter tokenCounter, ILogger<Htm
 	private static readonly string[] HtmlMarkers = ["<!doctype html", "<html", "<head>", "<body>", "<div", "<p>"];
 
 	private readonly ITokenCounter _tokenCounter = tokenCounter ?? throw new ArgumentNullException(nameof(tokenCounter));
-	private readonly HtmlParser _parser = new();
-	private readonly List<ChunkerBase> _chunks = [];
-	private int _sequenceNumber;
-	private readonly Stack<(int level, Guid id)> _headingStack = new();
 
 	/// <inheritdoc/>
 	public DocumentType SupportedType => DocumentType.Html;
@@ -51,19 +47,21 @@ public partial class HtmlDocumentChunker(ITokenCounter tokenCounter, ILogger<Htm
 		Stream documentStream,
 		ChunkingOptions options,
 		CancellationToken cancellationToken)
-		=> ChunkRunner.RunAsync("HTML", documentStream, options, _chunks, logger, () => ExtractHtmlAsync(documentStream, cancellationToken));
-
-	private async Task ExtractHtmlAsync(Stream documentStream, CancellationToken cancellationToken)
 	{
-		_sequenceNumber = 0;
-
-		var document = await _parser.ParseDocumentAsync(documentStream, cancellationToken);
-		logger?.LogInformation("Parsed HTML document with {ElementCount} elements", document.All.Length);
-
-		ExtractChunks(document);
+		var context = new ChunkingContext();
+		return ChunkRunner.RunAsync("HTML", documentStream, options, context.Chunks, logger, () => ExtractHtmlAsync(context, documentStream, cancellationToken));
 	}
 
-	private void ExtractChunks(IHtmlDocument document)
+	private async Task ExtractHtmlAsync(ChunkingContext context, Stream documentStream, CancellationToken cancellationToken)
+	{
+		// A parser per run: AngleSharp does not document HtmlParser as safe to share between threads.
+		var document = await new HtmlParser().ParseDocumentAsync(documentStream, cancellationToken);
+		logger?.LogInformation("Parsed HTML document with {ElementCount} elements", document.All.Length);
+
+		ExtractChunks(context, document);
+	}
+
+	private void ExtractChunks(ChunkingContext context, IHtmlDocument document)
 	{
 		foreach (var element in document.QuerySelectorAll("script, style").ToList())
 		{
@@ -78,84 +76,83 @@ public partial class HtmlDocumentChunker(ITokenCounter tokenCounter, ILogger<Htm
 			return;
 		}
 
-		_headingStack.Clear();
-		ProcessElement(mainContent, parentId: null);
+		ProcessElement(context, mainContent, parentId: null);
 	}
 
-	private void ProcessElement(IElement element, Guid? parentId)
+	private void ProcessElement(ChunkingContext context, IElement element, Guid? parentId)
 	{
 		var tagName = element.TagName.ToLowerInvariant();
 
 		if (IsStructuralElement(tagName))
 		{
-			ProcessStructuralElement(element, tagName, parentId);
+			ProcessStructuralElement(context, element, tagName, parentId);
 		}
 		else if (tagName == "li")
 		{
-			ProcessListItem(element, parentId);
+			ProcessListItem(context, element, parentId);
 		}
 		else if (IsContentElement(tagName))
 		{
-			AddChunk(CreateContentChunk(element, parentId));
+			AddChunk(context, CreateContentChunk(context, element, parentId));
 		}
 		else if (tagName == "table")
 		{
-			AddChunk(CreateTableChunk(element, parentId));
+			AddChunk(context, CreateTableChunk(context, element, parentId));
 		}
 		else if (tagName == "img")
 		{
-			AddChunk(CreateImageChunk(element, parentId));
+			AddChunk(context, CreateImageChunk(context, element, parentId));
 		}
 		else
 		{
-			ProcessChildren(element, parentId);
+			ProcessChildren(context, element, parentId);
 		}
 	}
 
-	private void ProcessChildren(IElement element, Guid? parentId)
+	private void ProcessChildren(ChunkingContext context, IElement element, Guid? parentId)
 	{
 		foreach (var child in element.Children)
 		{
-			ProcessElement(child, parentId);
+			ProcessElement(context, child, parentId);
 		}
 	}
 
-	private void ProcessStructuralElement(IElement element, string tagName, Guid? parentId)
+	private void ProcessStructuralElement(ChunkingContext context, IElement element, string tagName, Guid? parentId)
 	{
 		var headingLevel = GetHeadingLevel(tagName);
-		var actualParentId = headingLevel.HasValue ? ResolveHeadingParent(headingLevel.Value) : parentId;
+		var actualParentId = headingLevel.HasValue ? ResolveHeadingParent(context, headingLevel.Value) : parentId;
 
-		var structuralChunk = CreateStructuralChunk(element, actualParentId);
-		_chunks.Add(structuralChunk);
+		var structuralChunk = CreateStructuralChunk(context, element, actualParentId);
+		context.Chunks.Add(structuralChunk);
 
 		if (headingLevel.HasValue)
 		{
-			_headingStack.Push((headingLevel.Value, structuralChunk.Id));
+			context.HeadingStack.Push((headingLevel.Value, structuralChunk.Id));
 		}
 
-		ProcessChildren(element, structuralChunk.Id);
+		ProcessChildren(context, element, structuralChunk.Id);
 	}
 
 	// Pops headings at the same or a deeper level; the heading left on top is the parent
-	private Guid? ResolveHeadingParent(int headingLevel)
+	private static Guid? ResolveHeadingParent(ChunkingContext context, int headingLevel)
 	{
-		while (_headingStack.Count > 0 && _headingStack.Peek().level >= headingLevel)
+		while (context.HeadingStack.Count > 0 && context.HeadingStack.Peek().level >= headingLevel)
 		{
-			_ = _headingStack.Pop();
+			_ = context.HeadingStack.Pop();
 		}
 
-		return _headingStack.Count > 0 ? _headingStack.Peek().id : null;
+		return context.HeadingStack.Count > 0 ? context.HeadingStack.Peek().id : null;
 	}
 
-	private void ProcessListItem(IElement element, Guid? parentId)
+	private void ProcessListItem(ChunkingContext context, IElement element, Guid? parentId)
 	{
-		var contentChunk = CreateContentChunk(element, parentId);
+		var contentChunk = CreateContentChunk(context, element, parentId);
 		if (contentChunk == null)
 		{
 			return;
 		}
 
-		_chunks.Add(contentChunk);
+		context.Chunks.Add(contentChunk);
 
 		// Nested lists share the parent of the list item that contains them
 		var nestedItems = element.Children
@@ -164,15 +161,15 @@ public partial class HtmlDocumentChunker(ITokenCounter tokenCounter, ILogger<Htm
 
 		foreach (var listItem in nestedItems)
 		{
-			ProcessElement(listItem, parentId);
+			ProcessElement(context, listItem, parentId);
 		}
 	}
 
-	private void AddChunk(ChunkerBase? chunk)
+	private static void AddChunk(ChunkingContext context, ChunkerBase? chunk)
 	{
 		if (chunk != null)
 		{
-			_chunks.Add(chunk);
+			context.Chunks.Add(chunk);
 		}
 	}
 
@@ -198,4 +195,16 @@ public partial class HtmlDocumentChunker(ITokenCounter tokenCounter, ILogger<Htm
 	private static ChunkMetadata CreateMetadata(string hierarchy, params string[] tags) => ChunkFactory.CreateMetadata("HTML", hierarchy, tags);
 
 	private ChunkQualityMetrics CalculateQualityMetrics(string text) => ChunkFactory.CreateQualityMetrics(_tokenCounter, text, ChunkFactory.CountSpaceSeparatedWords(text));
+
+	/// <summary>
+	/// Per-run state for one <see cref="ChunkAsync"/> call, so one instance can chunk several documents at once.
+	/// </summary>
+	private sealed class ChunkingContext
+	{
+		public List<ChunkerBase> Chunks { get; } = [];
+
+		public Stack<(int level, Guid id)> HeadingStack { get; } = new();
+
+		public int SequenceNumber { get; set; }
+	}
 }

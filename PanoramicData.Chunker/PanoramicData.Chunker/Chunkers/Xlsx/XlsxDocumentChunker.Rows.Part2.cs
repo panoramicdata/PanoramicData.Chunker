@@ -6,7 +6,7 @@ namespace PanoramicData.Chunker.Chunkers.Xlsx;
 
 public partial class XlsxDocumentChunker
 {
-	private string? GetCellValue(Cell cell)
+	private static string? GetCellValue(ChunkingContext context, Cell cell)
 	{
 		if (cell.CellValue == null)
 		{
@@ -14,12 +14,12 @@ public partial class XlsxDocumentChunker
 		}
 
 		var value = cell.CellValue.Text;
-		return cell.DataType?.Value == CellValues.SharedString ? ResolveSharedString(value) ?? value : value;
+		return cell.DataType?.Value == CellValues.SharedString ? ResolveSharedString(context, value) ?? value : value;
 	}
 
-	private string? ResolveSharedString(string value)
-		=> _sharedStringTable != null && int.TryParse(value, out var index)
-			? _sharedStringTable.SharedStringTable?.Elements<SharedStringItem>().ElementAtOrDefault(index)?.InnerText
+	private static string? ResolveSharedString(ChunkingContext context, string value)
+		=> context.SharedStringTable != null && int.TryParse(value, out var index)
+			? context.SharedStringTable.SharedStringTable?.Elements<SharedStringItem>().ElementAtOrDefault(index)?.InnerText
 			: null;
 
 	private static XlsxCellType DetermineCellType(Cell cell)

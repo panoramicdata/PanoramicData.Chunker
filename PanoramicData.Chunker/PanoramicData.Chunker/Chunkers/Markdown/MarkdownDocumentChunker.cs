@@ -20,7 +20,6 @@ public partial class MarkdownDocumentChunker(ITokenCounter tokenCounter) : IDocu
 	private static readonly string[] MarkdownMarkers = ["```", "- ", "* ", "1. ", "](", "**", "__"];
 
 	private readonly ITokenCounter _tokenCounter = tokenCounter ?? throw new ArgumentNullException(nameof(tokenCounter));
-	private int _sequenceNumber;
 
 	/// <summary>
 	/// Gets the supported document type.
@@ -54,7 +53,7 @@ public partial class MarkdownDocumentChunker(ITokenCounter tokenCounter) : IDocu
 		ArgumentNullException.ThrowIfNull(options);
 
 		var startTime = DateTime.UtcNow;
-		_sequenceNumber = 0;
+		var context = new ChunkingContext(options, cancellationToken);
 
 		using var reader = new StreamReader(documentStream);
 		var markdownContent = await reader.ReadToEndAsync(cancellationToken);
@@ -65,14 +64,13 @@ public partial class MarkdownDocumentChunker(ITokenCounter tokenCounter) : IDocu
 
 		var document = Markdig.Markdown.Parse(markdownContent, pipeline);
 
-		var chunks = new List<ChunkerBase>();
-		ProcessDocument(document, markdownContent, chunks, options, cancellationToken);
+		ProcessDocument(document, markdownContent, context);
 
-		HierarchyBuilder.BuildHierarchy(chunks);
+		HierarchyBuilder.BuildHierarchy(context.Chunks);
 
 		var finalChunks = options.MaxTokens > 0
-			? SplitOversizedChunks(chunks, options, cancellationToken)
-			: chunks;
+			? SplitOversizedChunks(context)
+			: context.Chunks;
 
 		return ChunkResultHelper.CreateSuccess(finalChunks, startTime, options);
 	}
@@ -83,33 +81,30 @@ public partial class MarkdownDocumentChunker(ITokenCounter tokenCounter) : IDocu
 	private void ProcessDocument(
 		MarkdownDocument document,
 		string markdownContent,
-		List<ChunkerBase> chunks,
-		ChunkingOptions options,
-		CancellationToken cancellationToken)
+		ChunkingContext context)
 	{
 		var headerStack = new Stack<(int Level, Guid Id)>();
 
 		foreach (var block in document)
 		{
-			cancellationToken.ThrowIfCancellationRequested();
-			ProcessBlock(block, markdownContent, chunks, headerStack, options);
+			context.CancellationToken.ThrowIfCancellationRequested();
+			ProcessBlock(block, markdownContent, context, headerStack);
 		}
 	}
 
 	private void ProcessBlock(
 		Block block,
 		string markdownContent,
-		List<ChunkerBase> chunks,
-		Stack<(int Level, Guid Id)> headerStack,
-		ChunkingOptions options)
+		ChunkingContext context,
+		Stack<(int Level, Guid Id)> headerStack)
 	{
 		if (block is HeadingBlock heading)
 		{
-			ProcessHeading(heading, chunks, headerStack);
+			ProcessHeading(heading, context, headerStack);
 			return;
 		}
 
-		ProcessContentBlock(block, markdownContent, chunks, CurrentParentId(headerStack), options);
+		ProcessContentBlock(block, markdownContent, context, CurrentParentId(headerStack));
 	}
 
 	private static Guid? CurrentParentId(Stack<(int Level, Guid Id)> headerStack)
@@ -118,29 +113,42 @@ public partial class MarkdownDocumentChunker(ITokenCounter tokenCounter) : IDocu
 	private void ProcessContentBlock(
 		Block block,
 		string markdownContent,
-		List<ChunkerBase> chunks,
-		Guid? parentId,
-		ChunkingOptions options)
+		ChunkingContext context,
+		Guid? parentId)
 	{
 		if (block is ParagraphBlock paragraph)
 		{
-			ProcessParagraph(paragraph, markdownContent, chunks, parentId);
+			ProcessParagraph(paragraph, markdownContent, context, parentId);
 		}
 		else if (block is ListBlock list)
 		{
-			ProcessList(list, chunks, parentId);
+			ProcessList(list, context, parentId);
 		}
 		else if (block is CodeBlock codeBlock)
 		{
-			ProcessCodeBlock(codeBlock, chunks, parentId);
+			ProcessCodeBlock(codeBlock, context, parentId);
 		}
 		else if (block is QuoteBlock quoteBlock)
 		{
-			ProcessQuoteBlock(quoteBlock, chunks, parentId);
+			ProcessQuoteBlock(quoteBlock, context, parentId);
 		}
 		else if (block is Markdig.Extensions.Tables.Table table)
 		{
-			ProcessTable(table, chunks, parentId, options);
+			ProcessTable(table, context, parentId);
 		}
+	}
+
+	/// <summary>
+	/// Per-run state for one <see cref="ChunkAsync"/> call, so one instance can chunk several documents at once.
+	/// </summary>
+	private sealed class ChunkingContext(ChunkingOptions options, CancellationToken cancellationToken)
+	{
+		public ChunkingOptions Options { get; } = options;
+
+		public CancellationToken CancellationToken { get; } = cancellationToken;
+
+		public List<ChunkerBase> Chunks { get; } = [];
+
+		public int SequenceNumber { get; set; }
 	}
 }
