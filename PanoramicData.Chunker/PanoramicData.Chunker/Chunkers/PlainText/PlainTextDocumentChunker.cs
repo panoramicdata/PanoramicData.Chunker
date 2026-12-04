@@ -19,7 +19,6 @@ namespace PanoramicData.Chunker.Chunkers.PlainText;
 public partial class PlainTextDocumentChunker(ITokenCounter tokenCounter, ILogger<PlainTextDocumentChunker>? logger = null) : IDocumentChunker
 {
 	private readonly ITokenCounter _tokenCounter = tokenCounter ?? throw new ArgumentNullException(nameof(tokenCounter));
-	private int _sequenceNumber;
 
 	/// <summary>
 	/// Gets the supported document type.
@@ -76,7 +75,7 @@ public partial class PlainTextDocumentChunker(ITokenCounter tokenCounter, ILogge
 		CancellationToken cancellationToken)
 	{
 		var startTime = DateTime.UtcNow;
-		_sequenceNumber = 0;
+		var context = new ChunkingContext();
 
 		try
 		{
@@ -92,7 +91,7 @@ public partial class PlainTextDocumentChunker(ITokenCounter tokenCounter, ILogge
 				};
 			}
 
-			var chunks = ProcessLines(text.Split('\n'));
+			var chunks = ProcessLines(context, text.Split('\n'));
 
 			HierarchyBuilder.BuildHierarchy(chunks);
 
