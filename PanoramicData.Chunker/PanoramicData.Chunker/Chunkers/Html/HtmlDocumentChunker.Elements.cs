@@ -8,7 +8,7 @@ namespace PanoramicData.Chunker.Chunkers.Html;
 
 public partial class HtmlDocumentChunker
 {
-	private HtmlSectionChunk CreateStructuralChunk(IElement element, Guid? parentId)
+	private HtmlSectionChunk CreateStructuralChunk(ChunkingContext context, IElement element, Guid? parentId)
 	{
 		var tagName = element.TagName.ToLowerInvariant();
 		var headingLevel = GetHeadingLevel(tagName);
@@ -21,14 +21,14 @@ public partial class HtmlDocumentChunker
 			CssClasses = [.. element.ClassList],
 			ElementId = element.Id,
 			Role = element.GetAttribute("role"),
-			SequenceNumber = _sequenceNumber++,
+			SequenceNumber = context.SequenceNumber++,
 			SpecificType = headingLevel.HasValue ? $"Heading{headingLevel}" : tagName,
 			Metadata = CreateMetadata(tagName, tagName),
 			QualityMetrics = CalculateQualityMetrics(GetCleanText(element))
 		};
 	}
 
-	private ChunkerBase? CreateContentChunk(IElement element, Guid? parentId)
+	private ChunkerBase? CreateContentChunk(ChunkingContext context, IElement element, Guid? parentId)
 	{
 		var tagName = element.TagName.ToLowerInvariant();
 
@@ -41,7 +41,7 @@ public partial class HtmlDocumentChunker
 
 		var chunk = CreateTypedChunk(element, tagName, text);
 		chunk.ParentId = parentId;
-		chunk.SequenceNumber = _sequenceNumber++;
+		chunk.SequenceNumber = context.SequenceNumber++;
 		chunk.SpecificType = tagName;
 		chunk.Metadata = CreateMetadata(tagName, tagName);
 
@@ -124,7 +124,7 @@ public partial class HtmlDocumentChunker
 		}
 	}
 
-	private HtmlImageChunk? CreateImageChunk(IElement element, Guid? parentId)
+	private static HtmlImageChunk? CreateImageChunk(ChunkingContext context, IElement element, Guid? parentId)
 	{
 		if (element is not IHtmlImageElement img)
 		{
@@ -151,7 +151,7 @@ public partial class HtmlDocumentChunker
 			Height = ParseDimension(img.GetAttribute("height")),
 			CssClasses = [.. element.ClassList],
 			ElementId = element.Id,
-			SequenceNumber = _sequenceNumber++,
+			SequenceNumber = context.SequenceNumber++,
 			SpecificType = "image",
 			Metadata = CreateMetadata("image", "image"),
 			QualityMetrics = new ChunkQualityMetrics

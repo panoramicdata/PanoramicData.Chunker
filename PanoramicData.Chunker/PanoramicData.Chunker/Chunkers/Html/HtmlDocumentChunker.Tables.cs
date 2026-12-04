@@ -7,7 +7,7 @@ namespace PanoramicData.Chunker.Chunkers.Html;
 
 public partial class HtmlDocumentChunker
 {
-	private HtmlTableChunk? CreateTableChunk(IElement element, Guid? parentId)
+	private HtmlTableChunk? CreateTableChunk(ChunkingContext context, IElement element, Guid? parentId)
 	{
 		if (element is not IHtmlTableElement table)
 		{
@@ -19,10 +19,10 @@ public partial class HtmlDocumentChunker
 
 		return headers.Count == 0 && rows.Count == 0
 			? null
-			: BuildTableChunk(table, parentId, headers, rows);
+			: BuildTableChunk(context, table, parentId, headers, rows);
 	}
 
-	private HtmlTableChunk BuildTableChunk(IHtmlTableElement table, Guid? parentId, List<string> headers, List<List<string>> rows)
+	private HtmlTableChunk BuildTableChunk(ChunkingContext context, IHtmlTableElement table, Guid? parentId, List<string> headers, List<List<string>> rows)
 	{
 		var tableText = MarkdownTableSerializer.Serialize(headers, rows);
 		var allText = string.Join(" ", headers) + " " + string.Join(" ", rows.SelectMany(r => r));
@@ -36,7 +36,7 @@ public partial class HtmlDocumentChunker
 			CssClasses = [.. table.ClassList],
 			ElementId = table.Id,
 			ParentId = parentId,
-			SequenceNumber = _sequenceNumber++,
+			SequenceNumber = context.SequenceNumber++,
 			SpecificType = "table",
 			TableInfo = new TableMetadata
 			{
