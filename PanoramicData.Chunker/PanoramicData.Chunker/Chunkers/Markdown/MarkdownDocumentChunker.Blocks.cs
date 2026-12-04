@@ -8,7 +8,7 @@ public partial class MarkdownDocumentChunker
 {
 	private void ProcessHeading(
 		HeadingBlock heading,
-		List<ChunkerBase> chunks,
+		ChunkingContext context,
 		Stack<(int Level, Guid Id)> headerStack)
 	{
 		var headingText = MarkdownInlineText.GetInlineText(heading.Inline);
@@ -19,7 +19,7 @@ public partial class MarkdownDocumentChunker
 			HeadingLevel = heading.Level,
 			HeadingText = headingText,
 			MarkdownSyntax = markdownSyntax,
-			SequenceNumber = _sequenceNumber++,
+			SequenceNumber = context.SequenceNumber++,
 			SpecificType = $"Heading{heading.Level}",
 			Metadata = CreateMetadata(markdownSyntax, [$"h{heading.Level}"]),
 			QualityMetrics = CreateMetrics(headingText, 1.0)
@@ -36,13 +36,13 @@ public partial class MarkdownDocumentChunker
 		}
 
 		headerStack.Push((heading.Level, chunk.Id));
-		chunks.Add(chunk);
+		context.Chunks.Add(chunk);
 	}
 
 	private void ProcessParagraph(
 		ParagraphBlock paragraph,
 		string markdownContent,
-		List<ChunkerBase> chunks,
+		ChunkingContext context,
 		Guid? parentId)
 	{
 		var text = MarkdownInlineText.GetInlineText(paragraph.Inline);
@@ -53,12 +53,12 @@ public partial class MarkdownDocumentChunker
 
 		var annotations = MarkdownInlineText.ExtractAnnotations(paragraph.Inline);
 
-		chunks.Add(new MarkdownParagraphChunk
+		context.Chunks.Add(new MarkdownParagraphChunk
 		{
 			Content = text,
 			MarkdownContent = MarkdownInlineText.ExtractMarkdownContent(paragraph, markdownContent),
 			ParentId = parentId,
-			SequenceNumber = _sequenceNumber++,
+			SequenceNumber = context.SequenceNumber++,
 			Annotations = annotations.Count > 0 ? annotations : null,
 			Metadata = CreateMetadata("Paragraph", ["paragraph"]),
 			QualityMetrics = CreateMetrics(text, 1.0)
@@ -67,7 +67,7 @@ public partial class MarkdownDocumentChunker
 
 	private void ProcessList(
 		ListBlock list,
-		List<ChunkerBase> chunks,
+		ChunkingContext context,
 		Guid? parentId,
 		int nestingLevel = 0)
 	{
@@ -79,17 +79,18 @@ public partial class MarkdownDocumentChunker
 				continue;
 			}
 
-			var chunk = CreateListItemChunk(list, listItem, text, parentId, nestingLevel);
-			chunks.Add(chunk);
+			var chunk = CreateListItemChunk(context, list, listItem, text, parentId, nestingLevel);
+			context.Chunks.Add(chunk);
 
 			foreach (var nestedList in listItem.OfType<ListBlock>())
 			{
-				ProcessList(nestedList, chunks, chunk.Id, nestingLevel + 1);
+				ProcessList(nestedList, context, chunk.Id, nestingLevel + 1);
 			}
 		}
 	}
 
 	private MarkdownListItemChunk CreateListItemChunk(
+		ChunkingContext context,
 		ListBlock list,
 		ListItemBlock listItem,
 		string text,
@@ -102,7 +103,7 @@ public partial class MarkdownDocumentChunker
 			ItemNumber = list.IsOrdered ? listItem.Order : null,
 			NestingLevel = nestingLevel,
 			ParentId = parentId,
-			SequenceNumber = _sequenceNumber++,
+			SequenceNumber = context.SequenceNumber++,
 			Metadata = CreateMetadata(
 				list.IsOrdered ? "Ordered List Item" : "Unordered List Item",
 				["list-item", list.IsOrdered ? "ordered" : "unordered"]),
@@ -111,7 +112,7 @@ public partial class MarkdownDocumentChunker
 
 	private void ProcessCodeBlock(
 		CodeBlock codeBlock,
-		List<ChunkerBase> chunks,
+		ChunkingContext context,
 		Guid? parentId)
 	{
 		var code = MarkdownInlineText.GetCodeBlockContent(codeBlock);
@@ -124,14 +125,14 @@ public partial class MarkdownDocumentChunker
 		var language = fenced?.Info;
 		var isFenced = fenced != null;
 
-		chunks.Add(new MarkdownCodeBlockChunk
+		context.Chunks.Add(new MarkdownCodeBlockChunk
 		{
 			Content = code,
 			MarkdownContent = isFenced ? $"```{language}\n{code}\n```" : code,
 			Language = language,
 			IsFenced = isFenced,
 			ParentId = parentId,
-			SequenceNumber = _sequenceNumber++,
+			SequenceNumber = context.SequenceNumber++,
 			Metadata = CreateMetadata($"Code Block ({language ?? "plain"})", ["code", language ?? "plain"]),
 			QualityMetrics = CreateMetrics(code, code.Split('\n').Length, 1.0)
 		});
@@ -139,7 +140,7 @@ public partial class MarkdownDocumentChunker
 
 	private void ProcessQuoteBlock(
 		QuoteBlock quoteBlock,
-		List<ChunkerBase> chunks,
+		ChunkingContext context,
 		Guid? parentId)
 	{
 		var text = MarkdownInlineText.GetBlockText(quoteBlock);
@@ -148,13 +149,13 @@ public partial class MarkdownDocumentChunker
 			return;
 		}
 
-		chunks.Add(new MarkdownQuoteChunk
+		context.Chunks.Add(new MarkdownQuoteChunk
 		{
 			Content = text,
 			MarkdownContent = $"> {text.Replace("\n", "\n> ")}",
 			NestingLevel = 0,
 			ParentId = parentId,
-			SequenceNumber = _sequenceNumber++,
+			SequenceNumber = context.SequenceNumber++,
 			Metadata = CreateMetadata("Blockquote", ["blockquote"]),
 			QualityMetrics = CreateMetrics(text, 0.9)
 		});
@@ -162,20 +163,19 @@ public partial class MarkdownDocumentChunker
 
 	private void ProcessTable(
 		Markdig.Extensions.Tables.Table table,
-		List<ChunkerBase> chunks,
-		Guid? parentId,
-		ChunkingOptions options)
+		ChunkingContext context,
+		Guid? parentId)
 	{
 		var content = MarkdownTableContent.Read(table);
 		var markdown = content.ToMarkdown();
 
-		chunks.Add(new MarkdownTableChunk
+		context.Chunks.Add(new MarkdownTableChunk
 		{
 			Content = content.ToText(),
 			MarkdownContent = markdown,
 			ColumnAlignments = content.Alignments,
 			ParentId = parentId,
-			SequenceNumber = _sequenceNumber++,
+			SequenceNumber = context.SequenceNumber++,
 			TableInfo = new TableMetadata
 			{
 				RowCount = content.Rows.Count,
@@ -186,7 +186,7 @@ public partial class MarkdownDocumentChunker
 				PreferredFormat = TableSerializationFormat.Markdown
 			},
 			SerializedTable = markdown,
-			SerializationFormat = options.TableFormat,
+			SerializationFormat = context.Options.TableFormat,
 			Metadata = CreateMetadata("Table", ["table"]),
 			QualityMetrics = CreateMetrics(content.AllText(), 1.0)
 		});

@@ -8,20 +8,17 @@ public partial class MarkdownDocumentChunker
 {
 	private static readonly string[] SentenceSeparators = [". ", ".\n", "! ", "!\n", "? ", "?\n"];
 
-	private List<ChunkerBase> SplitOversizedChunks(
-		List<ChunkerBase> chunks,
-		ChunkingOptions options,
-		CancellationToken cancellationToken)
+	private List<ChunkerBase> SplitOversizedChunks(ChunkingContext context)
 	{
 		var result = new List<ChunkerBase>();
 
-		foreach (var chunk in chunks)
+		foreach (var chunk in context.Chunks)
 		{
-			cancellationToken.ThrowIfCancellationRequested();
+			context.CancellationToken.ThrowIfCancellationRequested();
 
-			if (chunk.QualityMetrics?.TokenCount > options.MaxTokens && chunk is ContentChunk contentChunk)
+			if (chunk.QualityMetrics?.TokenCount > context.Options.MaxTokens && chunk is ContentChunk contentChunk)
 			{
-				result.AddRange(SplitChunk(contentChunk, options));
+				result.AddRange(SplitChunk(context, contentChunk));
 			}
 			else
 			{
@@ -32,7 +29,7 @@ public partial class MarkdownDocumentChunker
 		return result;
 	}
 
-	private List<ChunkerBase> SplitChunk(ContentChunk chunk, ChunkingOptions options)
+	private List<ChunkerBase> SplitChunk(ChunkingContext context, ContentChunk chunk)
 	{
 		var sentences = (chunk.Content ?? string.Empty).Split(SentenceSeparators, StringSplitOptions.RemoveEmptyEntries);
 
@@ -44,9 +41,9 @@ public partial class MarkdownDocumentChunker
 		{
 			var sentenceTokens = _tokenCounter.CountTokens(sentence);
 
-			if (currentTokenCount + sentenceTokens > options.MaxTokens && currentText.Length > 0)
+			if (currentTokenCount + sentenceTokens > context.Options.MaxTokens && currentText.Length > 0)
 			{
-				result.Add(CreateSplitChunk(chunk, currentText.ToString(), currentTokenCount));
+				result.Add(CreateSplitChunk(context, chunk, currentText.ToString(), currentTokenCount));
 				_ = currentText.Clear();
 				currentTokenCount = 0;
 			}
@@ -57,13 +54,13 @@ public partial class MarkdownDocumentChunker
 
 		if (currentText.Length > 0)
 		{
-			result.Add(CreateSplitChunk(chunk, currentText.ToString(), currentTokenCount));
+			result.Add(CreateSplitChunk(context, chunk, currentText.ToString(), currentTokenCount));
 		}
 
 		return result.Count > 0 ? result : [chunk];
 	}
 
-	private MarkdownParagraphChunk CreateSplitChunk(ContentChunk original, string text, int tokenCount)
+	private static MarkdownParagraphChunk CreateSplitChunk(ChunkingContext context, ContentChunk original, string text, int tokenCount)
 	{
 		var isParagraph = original is MarkdownParagraphChunk;
 		var hierarchy = isParagraph ? original.Metadata?.Hierarchy : original.SpecificType;
@@ -74,7 +71,7 @@ public partial class MarkdownDocumentChunker
 			Content = text,
 			MarkdownContent = text,
 			ParentId = original.ParentId,
-			SequenceNumber = _sequenceNumber++,
+			SequenceNumber = context.SequenceNumber++,
 			Metadata = CreateMetadata($"{hierarchy} (Split)", tags),
 			QualityMetrics = new ChunkQualityMetrics
 			{
