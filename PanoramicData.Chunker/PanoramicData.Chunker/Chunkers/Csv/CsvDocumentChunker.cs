@@ -19,8 +19,6 @@ namespace PanoramicData.Chunker.Chunkers.Csv;
 public partial class CsvDocumentChunker(ITokenCounter tokenCounter, ILogger<CsvDocumentChunker>? logger = null) : IDocumentChunker
 {
 	private readonly ITokenCounter _tokenCounter = tokenCounter ?? throw new ArgumentNullException(nameof(tokenCounter));
-	private readonly List<ChunkerBase> _chunks = [];
-	private int _sequenceNumber;
 
 	/// <inheritdoc/>
 	public DocType SupportedType => DocType.Csv;
@@ -69,12 +67,11 @@ public partial class CsvDocumentChunker(ITokenCounter tokenCounter, ILogger<CsvD
 		ArgumentNullException.ThrowIfNull(options);
 
 		var startTime = DateTime.UtcNow;
-		_sequenceNumber = 0;
-		_chunks.Clear();
+		var context = new ChunkingContext();
 
 		try
 		{
-			return await ChunkContentAsync(documentStream, options, startTime, cancellationToken);
+			return await ChunkContentAsync(context, documentStream, options, startTime, cancellationToken);
 		}
 		catch (Exception ex)
 		{
@@ -84,6 +81,7 @@ public partial class CsvDocumentChunker(ITokenCounter tokenCounter, ILogger<CsvD
 	}
 
 	private async Task<ChunkingResult> ChunkContentAsync(
+		ChunkingContext context,
 		Stream documentStream,
 		ChunkingOptions options,
 		DateTime startTime,
@@ -109,18 +107,18 @@ public partial class CsvDocumentChunker(ITokenCounter tokenCounter, ILogger<CsvD
 		var hasHeader = DetectHeaderRow(headers);
 		logger?.LogInformation("CSV has {ColumnCount} columns, header detected: {HasHeader}", headers.Count, hasHeader);
 
-		var documentChunk = CreateDocumentChunk(delimiter, lines.Count, headers, hasHeader, reader.CurrentEncoding.WebName, content.Length);
-		_chunks.Add(documentChunk);
+		var documentChunk = CreateDocumentChunk(context, delimiter, lines.Count, headers, hasHeader, reader.CurrentEncoding.WebName, content.Length);
+		context.Chunks.Add(documentChunk);
 
-		var dataRows = AddRowChunks(hasHeader ? lines.Skip(1) : lines, headers, delimiter, documentChunk.Id, hasHeader);
+		var dataRows = AddRowChunks(context, hasHeader ? lines.Skip(1) : lines, headers, delimiter, documentChunk.Id, hasHeader);
 
-		HierarchyBuilder.BuildHierarchy(_chunks);
-		logger?.LogInformation("Extracted {ChunkCount} chunks from CSV ({DataRows} data rows)", _chunks.Count, dataRows);
+		HierarchyBuilder.BuildHierarchy(context.Chunks);
+		logger?.LogInformation("Extracted {ChunkCount} chunks from CSV ({DataRows} data rows)", context.Chunks.Count, dataRows);
 
-		return ChunkResultHelper.CreateSuccess(_chunks, startTime, options);
+		return ChunkResultHelper.CreateSuccess(context.Chunks, startTime, options);
 	}
 
-	private int AddRowChunks(IEnumerable<string> dataLines, List<string> headers, char delimiter, Guid documentId, bool hasHeader)
+	private int AddRowChunks(ChunkingContext context, IEnumerable<string> dataLines, List<string> headers, char delimiter, Guid documentId, bool hasHeader)
 	{
 		var rowNumber = 0;
 
@@ -136,13 +134,13 @@ public partial class CsvDocumentChunker(ITokenCounter tokenCounter, ILogger<CsvD
 				continue;
 			}
 
-			_chunks.Add(CreateRowChunk(rowNumber, line, fields, headers, delimiter, documentId, hasHeader));
+			context.Chunks.Add(CreateRowChunk(context, rowNumber, line, fields, headers, delimiter, documentId, hasHeader));
 		}
 
 		return rowNumber;
 	}
 
-	private CsvDocumentChunk CreateDocumentChunk(char delimiter, int totalRows, List<string> headers, bool hasHeader, string encoding, int contentLength) => new()
+	private static CsvDocumentChunk CreateDocumentChunk(ChunkingContext context, char delimiter, int totalRows, List<string> headers, bool hasHeader, string encoding, int contentLength) => new()
 	{
 		Delimiter = delimiter,
 		TotalRows = totalRows,
@@ -151,7 +149,7 @@ public partial class CsvDocumentChunker(ITokenCounter tokenCounter, ILogger<CsvD
 		Headers = hasHeader ? headers : [],
 		Encoding = encoding,
 		ParentId = null,
-		SequenceNumber = _sequenceNumber++,
+		SequenceNumber = context.SequenceNumber++,
 		SpecificType = "csv-document",
 		Metadata = CreateMetadata("csv", "csv", "tabular"),
 		QualityMetrics = new ChunkQualityMetrics
@@ -164,6 +162,7 @@ public partial class CsvDocumentChunker(ITokenCounter tokenCounter, ILogger<CsvD
 	};
 
 	private CsvRowChunk CreateRowChunk(
+		ChunkingContext context,
 		int rowNumber,
 		string rawRow,
 		List<string> fields,
@@ -187,7 +186,7 @@ public partial class CsvDocumentChunker(ITokenCounter tokenCounter, ILogger<CsvD
 			HasQuotedFields = rawRow.Contains('"'),
 			Delimiter = delimiter,
 			ParentId = documentId,
-			SequenceNumber = _sequenceNumber++,
+			SequenceNumber = context.SequenceNumber++,
 			SpecificType = "csv-row",
 			SerializedTable = SerializeRowAsMarkdown(headers, fields, hasHeader),
 			SerializationFormat = TableSerializationFormat.Markdown,
@@ -206,4 +205,14 @@ public partial class CsvDocumentChunker(ITokenCounter tokenCounter, ILogger<CsvD
 	}
 
 	private static ChunkMetadata CreateMetadata(string hierarchy, params string[] tags) => ChunkFactory.CreateMetadata("CSV", hierarchy, tags);
+
+	/// <summary>
+	/// Per-run state for one <see cref="ChunkAsync"/> call, so one instance can chunk several documents at once.
+	/// </summary>
+	private sealed class ChunkingContext
+	{
+		public List<ChunkerBase> Chunks { get; } = [];
+
+		public int SequenceNumber { get; set; }
+	}
 }
